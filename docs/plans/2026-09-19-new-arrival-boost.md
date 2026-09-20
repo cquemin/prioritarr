@@ -681,8 +681,12 @@ Append to `ComputeTest.kt`. Note the local `naSnap` helper — the existing `sna
     }
 
     @Test fun force_tag_beats_the_age_window() {
-        val s = naSnap(addedDaysAgo = 400, tags = setOf("prioritarr:boost"))
-        assertEquals(1, computePriority(s, t, now, na).priority)
+        // added INSIDE the activation window but OUTSIDE maxAgeDays, so
+        // this isolates rule 2. (A 400-day-old add would also trip the
+        // activation gate, which the force tag must never beat.)
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = activated, maxAgeDays = 2)
+        val s = naSnap(addedDaysAgo = 10, tags = setOf("prioritarr:boost"))
+        assertEquals(1, computePriority(s, t, now, cfg).priority)
     }
 
     @Test fun series_added_before_activation_is_never_boosted() {
