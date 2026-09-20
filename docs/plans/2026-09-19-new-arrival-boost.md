@@ -833,7 +833,7 @@ Add `import java.time.OffsetDateTime` to `Compute.kt`.
 - [ ] **Step 4: Run the full suite**
 
 Run: `cd prioritarr && ./gradlew :backend:test`
-Expected: PASS — the 13 new ComputeTest cases plus every pre-existing test. Any pre-existing failure means the branch is not additive; fix before committing.
+Expected: PASS — the 15 new ComputeTest cases plus every pre-existing test. Any pre-existing failure means the branch is not additive; fix before committing.
 
 - [ ] **Step 5: Commit**
 
