@@ -34,6 +34,27 @@ data class SeriesSnapshot(
      * briefly — see [priorityCacheTtlMinutes].
      */
     val historyDegraded: Boolean = false,
+    /**
+     * Sonarr's `series.added`. Null when absent or unparseable, which
+     * makes the series ineligible for the new-arrival boost -- a series
+     * prioritarr cannot place in time must not enter the top band.
+     */
+    val addedAt: Instant? = null,
+    /** Sonarr tag labels on this series, resolved from tag ids. */
+    val tagLabels: Set<String> = emptySet(),
+    /**
+     * True when every monitored episode of the earliest monitored
+     * non-special season is on disk. Release condition for the
+     * new-arrival boost.
+     */
+    val earliestSeasonComplete: Boolean = false,
+    /**
+     * True when the Sonarr tag map could not be fetched, so [tagLabels]
+     * is unreliable. The new-arrival boost is skipped entirely in this
+     * state: because boost is the default, applying it blind could
+     * promote a whole bulk import.
+     */
+    val tagsDegraded: Boolean = false,
 )
 
 /** Computed priority for a single series. Mirrors PriorityResult in models.py. */

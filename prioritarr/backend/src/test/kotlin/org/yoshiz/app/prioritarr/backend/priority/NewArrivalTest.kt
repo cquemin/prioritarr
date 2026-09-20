@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NewArrivalTest {
@@ -72,5 +73,23 @@ class NewArrivalTest {
 
     @Test fun tag_labels_empty_when_series_has_no_tags() {
         assertEquals(emptySet(), resolveTagLabels(emptyList(), mapOf(1L to "x")))
+    }
+
+    @Test fun snapshot_defaults_keep_existing_construction_sites_working() {
+        val s = SeriesSnapshot(
+            seriesId = 1,
+            title = "T",
+            tvdbId = 1,
+            monitoredSeasons = 1,
+            monitoredEpisodesAired = 1,
+            monitoredEpisodesWatched = 0,
+            lastWatchedAt = null,
+            episodeReleaseDate = null,
+            previousEpisodeReleaseDate = null,
+        )
+        assertNull(s.addedAt)
+        assertEquals(emptySet(), s.tagLabels)
+        assertFalse(s.earliestSeasonComplete)
+        assertFalse(s.tagsDegraded)
     }
 }

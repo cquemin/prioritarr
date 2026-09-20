@@ -179,6 +179,31 @@ class PriorityService(
         val tvdbId = series["tvdbId"]?.jsonPrimitive?.longOrNull ?: 0L
         val now = Instant.now()
 
+        // Tag labels. Sonarr puts only ids on the series, so the labels
+        // need a second call. Fail CLOSED: because the new-arrival boost
+        // is default-on, an unreadable tag map could otherwise promote a
+        // whole bulk import, so we mark the snapshot degraded and the
+        // cascade skips the boost.
+        var tagsDegraded = false
+        val tagMap: Map<Long, String> = try {
+            sonarr.listTags().associate { el ->
+                val o = el.jsonObject
+                (o["id"]?.jsonPrimitive?.longOrNull ?: -1L) to
+                    (o["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            }
+        } catch (e: Exception) {
+            logger.warn("tag fetch failed for series {}: {}", seriesId, e.message)
+            tagsDegraded = true
+            emptyMap()
+        }
+        val seriesTagIds: List<Long> = (series["tags"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.longOrNull }
+            ?: emptyList()
+
+        val addedAt: Instant? = series["added"]?.jsonPrimitive?.contentOrNull?.let {
+            try { OffsetDateTime.parse(it).toInstant() } catch (_: Exception) { null }
+        }
+
         // Monitored-season set — Sonarr's series.seasons[] has
         // {seasonNumber, monitored}. Episodes whose season is unmonitored
         // are excluded even if the episode itself has monitored=true —
@@ -278,6 +303,10 @@ class PriorityService(
             previousEpisodeReleaseDate = previousEpisodeReleaseDate,
             monitoredMissingEpisodes = missing.size,
             historyDegraded = historyOutcome.degraded,
+            addedAt = addedAt,
+            tagLabels = resolveTagLabels(seriesTagIds, tagMap),
+            earliestSeasonComplete = earliestMonitoredSeasonComplete(episodes, monitoredSeasons),
+            tagsDegraded = tagsDegraded,
         )
     }
 
