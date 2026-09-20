@@ -188,6 +188,10 @@ class PriorityService(
         val tagMap: Map<Long, String> = try {
             sonarr.listTags().associate { el ->
                 val o = el.jsonObject
+                // Sonarr tag ids are always non-negative, so -1L can never
+                // collide with a real id or with a series' seriesTagIds --
+                // it's a safe sentinel key for a malformed entry rather
+                // than one worth dropping from the map entirely.
                 (o["id"]?.jsonPrimitive?.longOrNull ?: -1L) to
                     (o["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
             }
