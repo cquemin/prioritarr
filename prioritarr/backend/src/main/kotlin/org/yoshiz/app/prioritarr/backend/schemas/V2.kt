@@ -155,6 +155,9 @@ data class SettingsRedacted(
     // Watchdog toggles — live-editable; the scheduler prereqs re-read them every tick.
     val sonarrWatchdogEnabled: Boolean = false,
     val plexWatchdogEnabled: Boolean = false,
+    val qbitWatchdogEnabled: Boolean = false,
+    val qbitWatchdogPauseSearches: Boolean = true,
+    val importBlockedResolverEnabled: Boolean = false,
     val traktClientId: String?,
     val traktClientSecret: String?,
     val traktAccessToken: String?,
@@ -177,6 +180,8 @@ data class SettingsRedacted(
     val intervals: IntervalsWire = IntervalsWire(),
     val orphanReaperIntervalMinutes: Int = 60,
     val orphanReaperPaths: List<String> = emptyList(),
+    val orphanReaperDedupeCopies: Boolean = false,
+    val subExtractReplaceCorrupt: Boolean = false,
     val archiveIntervalHours: Int = 168,
 )
 
@@ -216,6 +221,11 @@ data class IntervalsWire(
     val plexWatchdogAnalyzeWaitMinutes: Int = 5,
     val plexWatchdogCooldownMinutes: Int = 120,
     val plexWatchdogRecentItems: Int = 20,
+    // qBittorrent watchdog (see docs/specs/2026-09-13-qbit-watchdog-design.md)
+    val qbitWatchdogIntervalMinutes: Int = 2,
+    val qbitWatchdogGraceMinutes: Int = 3,
+    val qbitWatchdogCooldownMinutes: Int = 60,
+    val importBlockedResolverMinutes: Int = 30,
 )
 
 /**

@@ -311,10 +311,53 @@ fun main() {
         qbit = qbit, sab = sab, sonarr = sonarr, db = db,
         cleanupPaths = { liveSettings(db, settings).orphanReaperPaths },
         autoImport = true,
+        dedupeCopies = { liveSettings(db, settings).orphanReaperDedupeCopies },
     )
     // Embedded-subtitle → SRT-sidecar extractor. Config (enabled/paths/
     // langs/cap) is read live inside each lambda; the ffprobe/ffmpeg
     // subprocesses are the real FfmpegSubtitleIo seams.
+    // Corrupt-container registry + optional Sonarr replacement for files the
+    // extractor's ffprobe can't even open (see CorruptMediaRemediator KDoc).
+    val corruptMedia = org.yoshiz.app.prioritarr.backend.reconcile.CorruptMediaRemediator(
+        readHead = { p -> runCatching { java.nio.file.Files.newInputStream(p).use { it.readNBytes(16) } }.getOrNull() },
+        findEpisodeFile = { p ->
+            val path = p.toString()
+            val series = sonarr.getAllSeries().mapNotNull { it as? JsonObject }.firstOrNull { s ->
+                val root = s["path"]?.jsonPrimitive?.contentOrNull?.trimEnd('/') ?: return@firstOrNull false
+                path.startsWith("$root/")
+            }
+            series?.let { s ->
+                val seriesId = s["id"]!!.jsonPrimitive.longOrNull!!
+                sonarr.getEpisodeFiles(seriesId).mapNotNull { it as? JsonObject }
+                    .firstOrNull { it["path"]?.jsonPrimitive?.contentOrNull == path }
+                    ?.let { ef ->
+                        val fileId = ef["id"]!!.jsonPrimitive.longOrNull!!
+                        val episodes = sonarr.getEpisodesForFile(fileId).mapNotNull { it as? JsonObject }
+                        org.yoshiz.app.prioritarr.backend.reconcile.EpisodeFileRef(
+                            episodeFileId = fileId,
+                            seriesId = seriesId,
+                            episodeIds = episodes.mapNotNull { it["id"]?.jsonPrimitive?.longOrNull },
+                            anyMonitored = episodes.any { it["monitored"]?.jsonPrimitive?.contentOrNull == "true" },
+                        )
+                    }
+            }
+        },
+        deleteEpisodeFile = { id -> sonarr.deleteEpisodeFile(id) },
+        searchEpisodes = { ids -> sonarr.triggerEpisodeSearch(ids) },
+        audit = { action, p, seriesId, detail ->
+            db.appendAudit(
+                action = action,
+                seriesId = seriesId,
+                details = kotlinx.serialization.json.buildJsonObject {
+                    put("path", kotlinx.serialization.json.JsonPrimitive(p.toString()))
+                    put("detail", kotlinx.serialization.json.JsonPrimitive(detail))
+                },
+            )
+        },
+        replaceEnabled = { liveSettings(db, settings).subExtractReplaceCorrupt },
+        dryRun = { liveSettings(db, settings).dryRun },
+        now = { java.time.Instant.now() },
+    )
     val subtitleExtractor = org.yoshiz.app.prioritarr.backend.reconcile.SubtitleExtractor(
         paths = { liveSettings(db, settings).subExtractPaths },
         langs = { liveSettings(db, settings).subExtractLangs },
@@ -348,6 +391,8 @@ fun main() {
                 emptyList()
             }
         },
+        knownCorrupt = corruptMedia::isKnownCorrupt,
+        onCorrupt = { p -> corruptMedia.onCorrupt(p) },
     )
     val watchedArchiver = org.yoshiz.app.prioritarr.backend.reconcile.WatchedArchiver(
         sonarr = sonarr,
@@ -520,6 +565,86 @@ fun main() {
                 dryRun = { liveSettings(db, settings).dryRun },
             )
         }
+
+    // qBittorrent watchdog: qbittorrent shares the VPN container's network, and
+    // on 2026-09-13 Docker Desktop left it Exited(255) after startup with no
+    // retry; gluetun's port-forward hook had also fired while it was down, so
+    // it listened on a stale port afterwards. Ladder: start/restart via the
+    // docker proxy → cooldown; plus listen-port sync to gluetun's forwarded
+    // port. Stateful, so built once. Search jobs consult isConfirmedDown().
+    val gluetunClient: org.yoshiz.app.prioritarr.backend.clients.GluetunClient? =
+        settings.gluetunControlUrl?.let {
+            org.yoshiz.app.prioritarr.backend.clients.GluetunClient(it, healthHttp)
+        }
+    val qbitWatchdog = org.yoshiz.app.prioritarr.backend.orchestration.QbitWatchdog(
+        ping = { qbit.ping() },
+        getListenPort = { qbit.getListenPort() },
+        setListenPort = { port -> qbit.setListenPort(port) },
+        forwardedPort = { gluetunClient?.forwardedPort() },
+        inspect = dockerRestartClient?.let { dc -> { name -> dc.inspectContainer(name) } },
+        startContainer = { name -> dockerRestartClient!!.startContainer(name) },
+        restartContainer = { name -> dockerRestartClient!!.restartContainer(name) },
+        containerNames = {
+            val s = liveSettings(db, settings)
+            s.qbitContainerName to s.vpnContainerName
+        },
+        now = { java.time.Instant.now() },
+        cfg = {
+            val i = liveSettings(db, settings).intervals
+            org.yoshiz.app.prioritarr.backend.orchestration.QbitWatchdogConfig(
+                confirmTicks = 2,
+                graceMinutes = i.qbitWatchdogGraceMinutes,
+                maxAttempts = 2,
+                cooldownMinutes = i.qbitWatchdogCooldownMinutes,
+            )
+        },
+        dryRun = { liveSettings(db, settings).dryRun },
+    )
+    // Searching while nothing can download only burns indexer quota — on
+    // 2026-09-13 it tripped Prowlarr's limits and locked every indexer out.
+    val searchesPausedForQbit: () -> Boolean = {
+        val s = liveSettings(db, settings)
+        s.qbitWatchdogEnabled && s.qbitWatchdogPauseSearches && qbitWatchdog.isConfirmedDown()
+    }
+    val qbitDownOutcome = org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(
+        summary = "skipped: qbittorrent is down (qbit-watchdog)", noop = true,
+    )
+
+    // Imports Sonarr queue items blocked with "matched to series by ID" and
+    // clears their duplicate re-downloads. Stateful (pending imports), so
+    // built once. See ImportBlockedResolver KDoc for the 2026-09-13 incident.
+    val importBlockedResolver = org.yoshiz.app.prioritarr.backend.reconcile.ImportBlockedResolver(
+        listQueue = { org.yoshiz.app.prioritarr.backend.reconcile.parseQueueDownloads(sonarr.getQueue()) },
+        episodesWithFile = { ids ->
+            ids.filter { id ->
+                sonarr.getEpisodeById(id)?.get("hasFile")
+                    ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true" } == true
+            }.toSet()
+        },
+        probe = { id ->
+            org.yoshiz.app.prioritarr.backend.reconcile.parseImportProbe(sonarr.manualImportProbeForDownload(id))
+        },
+        manualImport = { id ->
+            val items = sonarr.manualImportProbeForDownload(id).mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+            sonarr.triggerManualImportForDownload(id, items)
+        },
+        removeFromQueue = { qid -> sonarr.removeQueueEntry(qid, removeFromClient = true, blocklist = false) },
+        audit = { action, d, detail ->
+            db.appendAudit(
+                action = action,
+                seriesId = d.seriesId,
+                clientId = d.downloadId,
+                details = kotlinx.serialization.json.buildJsonObject {
+                    put("title", kotlinx.serialization.json.JsonPrimitive(d.title))
+                    put("detail", kotlinx.serialization.json.JsonPrimitive(detail))
+                },
+            )
+        },
+        now = { java.time.Instant.now() },
+        importWaitMinutes = { 15 },
+        maxImportsPerSweep = { 20 },
+        dryRun = { liveSettings(db, settings).dryRun },
+    )
 
     // Throttles the backfill search flood and cancels in-flight backfill
     // searches so P1/P2 episode searches run first. Reads Sonarr's command
@@ -746,6 +871,29 @@ fun main() {
                 },
             ))
             add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
+                id = JobId.QBIT_WATCHDOG,
+                // Keep qBittorrent up behind the VPN: start/restart its
+                // container when unreachable, re-sync the forwarded listen
+                // port. Reactive prereq — flipping qbitWatchdogEnabled takes
+                // effect within ~1 tick.
+                cadenceMinutes = { liveSettings(db, settings).intervals.qbitWatchdogIntervalMinutes.toLong() },
+                prerequisites = { liveSettings(db, settings).qbitWatchdogEnabled },
+                weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
+                run = {
+                    qbitWatchdog.reconcile()
+                },
+            ))
+            add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
+                id = JobId.IMPORT_BLOCKED_RESOLVER,
+                cadenceMinutes = { liveSettings(db, settings).intervals.importBlockedResolverMinutes.toLong() },
+                prerequisites = { liveSettings(db, settings).importBlockedResolverEnabled },
+                weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
+                firstRunDelayMinutes = 3,
+                run = {
+                    importBlockedResolver.sweep()
+                },
+            ))
+            add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
                 id = JobId.TRAKT_UNMONITOR,
                 cadenceMinutes = { liveSettings(db, settings).traktUnmonitor.intervalHours.toLong() * 60L },
                 // Reactive prereq: enabling the toggle flips this true,
@@ -841,7 +989,7 @@ fun main() {
                     org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(
                         summary = "scanned=${report.filesScanned} extracted=${report.extracted} " +
                             "hasSidecar=${report.skippedHasSidecar} noText=${report.skippedNoTextTrack} " +
-                            "errors=${report.errors}" + if (report.capHit) " (cap hit)" else "",
+                            "errors=${report.errors} corrupt=${report.corrupt}" + if (report.capHit) " (cap hit)" else "",
                     )
                 },
             ))
@@ -898,7 +1046,8 @@ fun main() {
                 cadenceMinutes = { liveSettings(db, settings).intervals.backfillSweepHours.toLong() * 60L },
                 prerequisites = { state.prioritiesPrimed.get() },
                 weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
-                run = {
+                run = run@{
+                    if (searchesPausedForQbit()) return@run qbitDownOutcome
                     val s = liveSettings(db, settings)
                     org.yoshiz.app.prioritarr.backend.sweep.runBackfillSweep(
                         sonarr = sonarr,
@@ -927,7 +1076,8 @@ fun main() {
                     s.intervals.p1FastEnabled && state.prioritiesPrimed.get()
                 },
                 weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
-                run = {
+                run = run@{
+                    if (searchesPausedForQbit()) return@run qbitDownOutcome
                     val s = liveSettings(db, settings)
                     org.yoshiz.app.prioritarr.backend.sweep.runFastP1Sweep(
                         sonarr = sonarr,
@@ -951,7 +1101,9 @@ fun main() {
                 weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
                 run = {
                     val s = liveSettings(db, settings)
-                    if (searchQueueControl.isCongested()) {
+                    if (searchesPausedForQbit()) {
+                        qbitDownOutcome
+                    } else if (searchQueueControl.isCongested()) {
                         org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(
                             summary = "skipped: sonarr search queue congested", noop = true,
                         )

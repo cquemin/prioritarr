@@ -107,12 +107,35 @@ open class QBitClient(
     }
 
     private val root: String = baseUrl.trimEnd('/')
-    @Volatile private var authenticated: Boolean = false
 
     open suspend fun getTorrents(category: String? = null): JsonArray = request {
         http.get("$root/api/v2/torrents/info") {
             if (category != null) parameter("category", category)
         }.body()
+    }
+
+    /** GET /api/v2/app/version — cheapest call that proves the Web API is up. Throws when unreachable. */
+    open suspend fun ping() {
+        request<Unit> {
+            http.get("$root/api/v2/app/version")
+            Unit
+        }
+    }
+
+    /** qBittorrent's configured incoming-connection port. */
+    open suspend fun getListenPort(): Int? = request {
+        http.get("$root/api/v2/app/preferences").body<kotlinx.serialization.json.JsonObject>()
+    }["listen_port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+
+    /** Set the incoming-connection port (what gluetun's port-forward hook does). */
+    open suspend fun setListenPort(port: Int) {
+        request<Unit> {
+            http.submitForm(
+                url = "$root/api/v2/app/setPreferences",
+                formParameters = parameters { append("json", """{"listen_port":$port}""") },
+            )
+            Unit
+        }
     }
 
     suspend fun pause(hashes: List<String>) {
@@ -182,17 +205,20 @@ open class QBitClient(
                 append("password", password)
             },
         )
-        authenticated = true
     }
 
-    /** Retry the request once with a login if qBit returns 401/403 and we haven't authenticated. */
+    /**
+     * Retry the request once with a fresh login if qBit returns 401/403.
+     * Not gated on having logged in before: a qBittorrent restart (which the
+     * qbit watchdog now performs) drops every session, so a cookie that was
+     * valid yesterday gets 403 today and must be re-issued.
+     */
     private suspend fun <T> request(block: suspend () -> T): T =
         try {
             block()
         } catch (e: ClientRequestException) {
-            if ((e.response.status == HttpStatusCode.Unauthorized ||
-                 e.response.status == HttpStatusCode.Forbidden) &&
-                !authenticated) {
+            if (e.response.status == HttpStatusCode.Unauthorized ||
+                e.response.status == HttpStatusCode.Forbidden) {
                 login()
                 block()
             } else throw e

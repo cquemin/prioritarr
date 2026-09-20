@@ -100,6 +100,12 @@ data class Intervals(
     val plexWatchdogAnalyzeWaitMinutes: Int = 5,
     val plexWatchdogCooldownMinutes: Int = 120,
     val plexWatchdogRecentItems: Int = 20,
+    /** qBittorrent watchdog: poll cadence, grace after a container start/restart, cooldown once exhausted. */
+    val qbitWatchdogIntervalMinutes: Int = 2,
+    val qbitWatchdogGraceMinutes: Int = 3,
+    val qbitWatchdogCooldownMinutes: Int = 60,
+    /** Import-blocked resolver cadence. */
+    val importBlockedResolverMinutes: Int = 30,
     /** Sonarr command-queue is "congested" at/above this many pending searches; backfill defers. */
     val searchCongestionThreshold: Int = 3,
     /** Cadence of the embedded-subtitle → SRT-sidecar extraction sweep. */
@@ -294,6 +300,23 @@ data class Settings(
     val plexWatchdogEnabled: Boolean = false,
     val plexContainerName: String = "plex",
 
+    // qBittorrent watchdog. When enabled, starts/restarts the qbittorrent
+    // container via [dockerProxyUrl] when its Web API stays unreachable, and
+    // re-syncs its listen port to the port gluetun forwards (needs
+    // [gluetunControlUrl]). While qBittorrent is confirmed down, search jobs
+    // pause when [qbitWatchdogPauseSearches] is on.
+    val qbitWatchdogEnabled: Boolean = false,
+    val qbitWatchdogPauseSearches: Boolean = true,
+    val qbitContainerName: String = "qbittorrent",
+    val vpnContainerName: String = "vpn",
+    val gluetunControlUrl: String? = null,
+
+    // Import-blocked resolver. When enabled, manually imports downloads Sonarr
+    // blocks with "release was matched to series by ID" (its grab history
+    // already names the series + episodes) and removes the duplicate copies
+    // left once the episode has a file — without blocklisting them.
+    val importBlockedResolverEnabled: Boolean = false,
+
     // When true, the P1-fast sweep cancels in-flight backfill searches
     // (SeriesSearch/SeasonSearch/CutoffUnmetSearch) before firing P1/P2 so
     // the urgent episode searches run first.
@@ -345,6 +368,11 @@ data class Settings(
     ),
     /** OrphanReaper sweep cadence in minutes. */
     val orphanReaperIntervalMinutes: Int = 60,
+    /**
+     * Delete redundant SAB copies of the same release (`<name>`, `<name>.1`, …),
+     * keeping the active copies or else the newest. Off by default.
+     */
+    val orphanReaperDedupeCopies: Boolean = false,
 
     // ---- Embedded-subtitle → SRT-sidecar extractor (anime soft-subs).
     // Extracts embedded TEXT subtitle tracks to external `.srt` sidecars
@@ -358,6 +386,12 @@ data class Settings(
     val subExtractLangs: List<String> = listOf("en", "fr"),
     /** Cap on sidecars written per sweep (bounds ffmpeg work per tick). */
     val subExtractMaxPerRun: Int = 25,
+    /**
+     * When the extractor finds a video whose container is unreadable (and the
+     * header check agrees), delete it through Sonarr and search its monitored
+     * episodes. Off by default: detection and skipping happen regardless.
+     */
+    val subExtractReplaceCorrupt: Boolean = false,
 )
 
 /**
@@ -406,6 +440,13 @@ data class EditableSettings(
     val plexWatchdogAnalyzeWaitMinutes: Int? = null,
     val plexWatchdogCooldownMinutes: Int? = null,
     val plexWatchdogRecentItems: Int? = null,
+    val qbitWatchdogEnabled: Boolean? = null,
+    val qbitWatchdogPauseSearches: Boolean? = null,
+    val qbitWatchdogIntervalMinutes: Int? = null,
+    val qbitWatchdogGraceMinutes: Int? = null,
+    val qbitWatchdogCooldownMinutes: Int? = null,
+    val importBlockedResolverEnabled: Boolean? = null,
+    val importBlockedResolverMinutes: Int? = null,
     val searchCongestionThreshold: Int? = null,
     val cancelBackfillForPriority: Boolean? = null,
     val traktClientId: String? = null,
@@ -460,6 +501,7 @@ data class EditableSettings(
      * absolute path mounted into the prioritarr container.
      */
     val orphanReaperPaths: List<String>? = null,
+    val orphanReaperDedupeCopies: Boolean? = null,
 
     // ---- Embedded-subtitle → SRT-sidecar extractor. Null = use baseline
     // (env/YAML). Live-editable so the job can be toggled from the UI.
@@ -468,6 +510,7 @@ data class EditableSettings(
     val subExtractPaths: List<String>? = null,
     val subExtractLangs: List<String>? = null,
     val subExtractMaxPerRun: Int? = null,
+    val subExtractReplaceCorrupt: Boolean? = null,
 
     // ---- English-SRT ladder cadence knobs (see [Intervals]). Null = use
     // baseline (env/YAML).
@@ -494,6 +537,9 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
     tdarrPauseEnabled = override.tdarrPauseEnabled ?: base.tdarrPauseEnabled,
     sonarrWatchdogEnabled = override.sonarrWatchdogEnabled ?: base.sonarrWatchdogEnabled,
     plexWatchdogEnabled = override.plexWatchdogEnabled ?: base.plexWatchdogEnabled,
+    qbitWatchdogEnabled = override.qbitWatchdogEnabled ?: base.qbitWatchdogEnabled,
+    qbitWatchdogPauseSearches = override.qbitWatchdogPauseSearches ?: base.qbitWatchdogPauseSearches,
+    importBlockedResolverEnabled = override.importBlockedResolverEnabled ?: base.importBlockedResolverEnabled,
     cancelBackfillForPriority = override.cancelBackfillForPriority ?: base.cancelBackfillForPriority,
     traktClientId = override.traktClientId ?: base.traktClientId,
     traktClientSecret = override.traktClientSecret ?: base.traktClientSecret,
@@ -544,6 +590,10 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
         plexWatchdogAnalyzeWaitMinutes = override.plexWatchdogAnalyzeWaitMinutes ?: base.intervals.plexWatchdogAnalyzeWaitMinutes,
         plexWatchdogCooldownMinutes = override.plexWatchdogCooldownMinutes ?: base.intervals.plexWatchdogCooldownMinutes,
         plexWatchdogRecentItems = override.plexWatchdogRecentItems ?: base.intervals.plexWatchdogRecentItems,
+        qbitWatchdogIntervalMinutes = override.qbitWatchdogIntervalMinutes ?: base.intervals.qbitWatchdogIntervalMinutes,
+        qbitWatchdogGraceMinutes = override.qbitWatchdogGraceMinutes ?: base.intervals.qbitWatchdogGraceMinutes,
+        qbitWatchdogCooldownMinutes = override.qbitWatchdogCooldownMinutes ?: base.intervals.qbitWatchdogCooldownMinutes,
+        importBlockedResolverMinutes = override.importBlockedResolverMinutes ?: base.intervals.importBlockedResolverMinutes,
         searchCongestionThreshold = override.searchCongestionThreshold ?: base.intervals.searchCongestionThreshold,
         subExtractIntervalMinutes = override.subExtractIntervalMinutes ?: base.intervals.subExtractIntervalMinutes,
         subLadderIntervalMinutes = override.subLadderIntervalMinutes ?: base.intervals.subLadderIntervalMinutes,
@@ -552,10 +602,12 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
     ),
     orphanReaperIntervalMinutes = override.orphanReaperIntervalMinutes ?: base.orphanReaperIntervalMinutes,
     orphanReaperPaths = override.orphanReaperPaths ?: base.orphanReaperPaths,
+    orphanReaperDedupeCopies = override.orphanReaperDedupeCopies ?: base.orphanReaperDedupeCopies,
     subExtractEnabled = override.subExtractEnabled ?: base.subExtractEnabled,
     subExtractPaths = override.subExtractPaths ?: base.subExtractPaths,
     subExtractLangs = override.subExtractLangs ?: base.subExtractLangs,
     subExtractMaxPerRun = override.subExtractMaxPerRun ?: base.subExtractMaxPerRun,
+    subExtractReplaceCorrupt = override.subExtractReplaceCorrupt ?: base.subExtractReplaceCorrupt,
     archive = base.archive.copy(
         intervalHours = override.archiveIntervalHours ?: base.archive.intervalHours,
     ),
@@ -638,6 +690,10 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
                 plexWatchdogAnalyzeWaitMinutes = o.num("plex_watchdog_analyze_wait_minutes") { it.toInt() } ?: intervals.plexWatchdogAnalyzeWaitMinutes,
                 plexWatchdogCooldownMinutes = o.num("plex_watchdog_cooldown_minutes") { it.toInt() } ?: intervals.plexWatchdogCooldownMinutes,
                 plexWatchdogRecentItems = o.num("plex_watchdog_recent_items") { it.toInt() } ?: intervals.plexWatchdogRecentItems,
+                qbitWatchdogIntervalMinutes = o.num("qbit_watchdog_interval_minutes") { it.toInt() } ?: intervals.qbitWatchdogIntervalMinutes,
+                qbitWatchdogGraceMinutes = o.num("qbit_watchdog_grace_minutes") { it.toInt() } ?: intervals.qbitWatchdogGraceMinutes,
+                qbitWatchdogCooldownMinutes = o.num("qbit_watchdog_cooldown_minutes") { it.toInt() } ?: intervals.qbitWatchdogCooldownMinutes,
+                importBlockedResolverMinutes = o.num("import_blocked_resolver_minutes") { it.toInt() } ?: intervals.importBlockedResolverMinutes,
                 searchCongestionThreshold = o.num("search_congestion_threshold") { it.toInt() } ?: intervals.searchCongestionThreshold,
                 subExtractIntervalMinutes = o.num("sub_extract_interval_minutes") { it.toInt() } ?: intervals.subExtractIntervalMinutes,
                 subLadderIntervalMinutes = o.num("sub_ladder_interval_minutes") { it.toInt() } ?: intervals.subLadderIntervalMinutes,
@@ -723,6 +779,13 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
         sonarrContainerName = env("SONARR_CONTAINER_NAME", "sonarr") ?: "sonarr",
         plexWatchdogEnabled = (env("PLEX_WATCHDOG_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         plexContainerName = env("PLEX_CONTAINER_NAME", "plex") ?: "plex",
+        qbitWatchdogEnabled = (env("QBIT_WATCHDOG_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        qbitWatchdogPauseSearches = (env("QBIT_WATCHDOG_PAUSE_SEARCHES", "true") ?: "true").lowercase() in TRUTHY,
+        qbitContainerName = env("QBIT_CONTAINER_NAME", "qbittorrent") ?: "qbittorrent",
+        vpnContainerName = env("VPN_CONTAINER_NAME", "vpn") ?: "vpn",
+        gluetunControlUrl = env("GLUETUN_CONTROL_URL")?.takeIf { it.isNotBlank() },
+        importBlockedResolverEnabled = (env("IMPORT_BLOCKED_RESOLVER_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        orphanReaperDedupeCopies = (env("ORPHAN_REAPER_DEDUPE_COPIES", "false") ?: "false").lowercase() in TRUTHY,
         cancelBackfillForPriority = (env("CANCEL_BACKFILL_FOR_PRIORITY", "true") ?: "true").lowercase() in TRUTHY,
         traktClientId = env("TRAKT_CLIENT_ID"),
         traktClientSecret = env("TRAKT_CLIENT_SECRET"),
@@ -752,5 +815,6 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
             ?.split(",")?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }
             ?: listOf("en", "fr"),
         subExtractMaxPerRun = env("SUB_EXTRACT_MAX_PER_RUN")?.toIntOrNull() ?: 25,
+        subExtractReplaceCorrupt = (env("SUB_EXTRACT_REPLACE_CORRUPT", "false") ?: "false").lowercase() in TRUTHY,
     )
 }

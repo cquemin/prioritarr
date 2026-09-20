@@ -73,6 +73,10 @@ class SubtitleExtractor(
      * ordering core stays a pure, unit-tested function ([orderSeriesDirsByPriority]).
      */
     private val orderedDirs: (suspend () -> List<String>)? = null,
+    /** True when [file] is already known to have an unreadable container — skip without probing. */
+    private val knownCorrupt: (Path) -> Boolean = { false },
+    /** Called when the probe reports [file]'s container as unreadable ([FfmpegProbeException.corrupt]). */
+    private val onCorrupt: suspend (Path) -> Unit = {},
 ) {
     private val logger = LoggerFactory.getLogger(SubtitleExtractor::class.java)
 
@@ -137,9 +141,9 @@ class SubtitleExtractor(
             }
         }
         logger.info(
-            "sub-extract: scanned={} extracted={} skippedHasSidecar={} skippedNoTextTrack={} errors={} capHit={}",
+            "sub-extract: scanned={} extracted={} skippedHasSidecar={} skippedNoTextTrack={} errors={} corrupt={} capHit={}",
             report.filesScanned, report.extracted, report.skippedHasSidecar,
-            report.skippedNoTextTrack, report.errors, report.capHit,
+            report.skippedNoTextTrack, report.errors, report.corrupt, report.capHit,
         )
         return report
     }
@@ -215,11 +219,22 @@ class SubtitleExtractor(
             }
         }
 
+        if (knownCorrupt(file)) {
+            report.corrupt++
+            return
+        }
         val streams = try {
             probe(file)
         } catch (e: Exception) {
-            logger.warn("sub-extract: probe failed for {}: {}", file, e.message)
-            report.errors++
+            if ((e as? FfmpegProbeException)?.corrupt == true) {
+                // Not an error to retry every sweep: the file itself is broken.
+                report.corrupt++
+                runCatching { onCorrupt(file) }
+                    .onFailure { logger.warn("sub-extract: corrupt-file handler failed for {}: {}", file, it.message) }
+            } else {
+                logger.warn("sub-extract: probe failed for {}: {}", file, e.message)
+                report.errors++
+            }
             return
         }
         for (lang2 in pending) {
@@ -419,7 +434,15 @@ class SubtitleExtractor(
  * while an empty stream list is a legitimate answer that sends the
  * episode on to Bazarr/Whisper.
  */
-class FfmpegProbeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+/**
+ * @param corrupt true when ffprobe said the container itself is unreadable
+ *        ([isCorruptProbeOutput]) rather than failing for a transient reason.
+ */
+class FfmpegProbeException(
+    message: String,
+    cause: Throwable? = null,
+    val corrupt: Boolean = false,
+) : RuntimeException(message, cause)
 
 /** A series directory paired with its computed prioritarr priority (1..5, 99 = unknown). */
 data class SeriesDir(val path: String, val priority: Int)
@@ -470,6 +493,8 @@ data class SubExtractReport(
     var skippedHasSidecar: Int = 0,
     var skippedNoTextTrack: Int = 0,
     var errors: Int = 0,
+    /** Files skipped because their container is unreadable (see [CorruptMediaRemediator]). */
+    var corrupt: Int = 0,
     /** True when [SubtitleExtractor.maxPerRun] stopped the run early. */
     var capHit: Boolean = false,
 )
@@ -861,8 +886,11 @@ object FfmpegSubtitleIo {
             val err = proc.errorStream.bufferedReader().readText() // drain stderr
             val code = proc.waitFor()
             if (code != 0) {
-                logger.warn("sub-extract: ffprobe exit {} for {}: {}", code, file, err.take(300))
-                throw FfmpegProbeException("ffprobe exit $code for $file")
+                val corrupt = isCorruptProbeOutput(err)
+                // A corrupt container is reported once by CorruptMediaRemediator;
+                // keep the raw ffprobe noise for transient failures only.
+                if (!corrupt) logger.warn("sub-extract: ffprobe exit {} for {}: {}", code, file, err.take(300))
+                throw FfmpegProbeException("ffprobe exit $code for $file", corrupt = corrupt)
             }
             parseFfprobe(out)
         } catch (e: FfmpegProbeException) {

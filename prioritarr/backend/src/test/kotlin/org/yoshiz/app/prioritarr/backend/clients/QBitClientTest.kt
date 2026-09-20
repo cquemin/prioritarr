@@ -36,4 +36,50 @@ class QBitClientTest {
         assertEquals("abc", torrents[0].jsonObject["hash"]!!.jsonPrimitive.content)
         assertTrue(urls[0].endsWith("/api/v2/torrents/info"))
     }
+
+    @Test
+    fun `re-logs in on 403 even after an earlier successful login`() = runTest {
+        // A qBittorrent restart invalidates the session cookie; every call
+        // after that gets 403 until prioritarr logs in again.
+        var logins = 0
+        var sessionValid = false
+        val engine = MockEngine { req ->
+            when {
+                req.url.encodedPath.endsWith("/auth/login") -> { logins++; sessionValid = true; respond("Ok.", HttpStatusCode.OK) }
+                !sessionValid -> respond("Forbidden", HttpStatusCode.Forbidden)
+                else -> respond("v5.2.3", HttpStatusCode.OK)
+            }
+        }
+        val http = HttpClient(engine) { expectSuccess = true }
+        val client = QBitClient("http://vpn:6880", "admin", "pw", http)
+
+        client.ping()
+        assertEquals(1, logins)
+        sessionValid = false // qBittorrent restarted
+        client.ping()
+        assertEquals(2, logins)
+    }
+
+    @Test
+    fun `listen port is read from preferences and written via setPreferences`() = runTest {
+        var posted: String? = null
+        val engine = MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/app/preferences")) {
+                respond(
+                    ByteReadChannel("""{"listen_port":48601,"dht":true}"""),
+                    HttpStatusCode.OK,
+                    headersOf("Content-Type", ContentType.Application.Json.toString()),
+                )
+            } else {
+                posted = (req.body as io.ktor.client.request.forms.FormDataContent).formData["json"]
+                respond("", HttpStatusCode.OK)
+            }
+        }
+        val http = HttpClient(engine) { install(ContentNegotiation) { json() } }
+        val client = QBitClient("http://vpn:6880", http = http)
+
+        assertEquals(48601, client.getListenPort())
+        client.setListenPort(38482)
+        assertEquals("""{"listen_port":38482}""", posted)
+    }
 }

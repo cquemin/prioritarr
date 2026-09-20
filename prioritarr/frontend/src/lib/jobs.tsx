@@ -17,7 +17,7 @@
 
 import {
   RefreshCw, Database, Search, Activity, Trash2, ListChecks, KeyRound, Cog,
-  Webhook, ArrowLeftRight, Box, FileSearch, Pause, Captions, HeartPulse, MonitorCheck,
+  Webhook, ArrowLeftRight, Box, FileSearch, Pause, Captions, HeartPulse, MonitorCheck, Plug, PackageCheck,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
@@ -208,6 +208,28 @@ export const JOBS: ReadonlyArray<JobMeta> = [
     ],
   },
   {
+    id: 'qbit-watchdog',
+    name: 'qBittorrent watchdog',
+    icon: <Plug size={18} />,
+    trigger: 'auto',
+    short: 'Keep qBittorrent up behind the VPN and its forwarded port in sync.',
+    description:
+      'Pings qBittorrent’s Web API. After two failed probes in a row it inspects the container through the docker-socket-proxy: an exited container is started, a running-but-unreachable one (its network namespace died with a VPN restart) is restarted — one attempt per grace window, two per incident, then a cooldown. It does nothing while the VPN container itself is down, and reports instead of acting when qBittorrent’s namespace points at a VPN container that no longer exists (only `docker compose up -d qbittorrent` fixes that). While qBittorrent is reachable it compares its listen port with the port gluetun forwards and re-syncs it. While qBittorrent is confirmed down, the backfill, P1-fast and cutoff searches are skipped.',
+    why:
+      'On 2026-09-13 Docker Desktop started qbittorrent before its VPN container, left it "Exited (255)" and never retried — neither the restart policy nor autoheal covers a container that failed to start. Every grab failed for four hours while searches kept firing, which exhausted Prowlarr’s query limits and locked every indexer out. Gluetun’s port-forward hook had also fired while qBittorrent was down, so once it was back every torrent stalled with no incoming peers. See docs/specs/2026-09-13-qbit-watchdog-design.md.',
+    cadence: { key: 'intervals.qbitWatchdogIntervalMinutes', unit: 'minutes', min: 1 },
+    settings: [
+      { key: 'qbitWatchdogEnabled', label: 'Enabled', type: 'boolean', hint: 'Off by default. Container rung needs DOCKER_PROXY_URL; port sync needs GLUETUN_CONTROL_URL (both env only).' },
+      { key: 'qbitWatchdogPauseSearches', label: 'Pause searches while down', type: 'boolean', hint: 'Skip backfill / P1-fast / cutoff searches while qBittorrent is confirmed down.' },
+      { key: 'intervals.qbitWatchdogGraceMinutes', label: 'Grace after start/restart (min)', type: 'number', min: 1, step: 1, hint: 'How long a container start or restart gets before the next attempt.' },
+      { key: 'intervals.qbitWatchdogCooldownMinutes', label: 'Cooldown after ladder exhausted (min)', type: 'number', min: 5, step: 1 },
+    ],
+    relatedSettings: [
+      { section: 'connections', sectionLabel: 'Connections', field: 'qBittorrent' },
+      { section: 'general', sectionLabel: 'General', field: 'dryRun' },
+    ],
+  },
+  {
     id: 'queue-janitor',
     name: 'Queue janitor',
     icon: <ListChecks size={18} />,
@@ -281,6 +303,27 @@ export const JOBS: ReadonlyArray<JobMeta> = [
       'Walks the configured download paths, collates files Sonarr and SAB no longer reference, auto-imports the importable, deletes the hardlink-twins + "not an upgrade" cases, and queues anything ambiguous for the operator to action via Settings \u2192 Orphans.',
     cadence: { key: 'orphanReaperIntervalMinutes', unit: 'minutes', min: 5 },
     manual: { method: 'POST', path: '/api/v2/orphans/sweep', label: 'Run sweep now' },
+    settings: [
+      { key: 'orphanReaperDedupeCopies', label: 'Delete redundant download copies', type: 'boolean', hint: 'SABnzbd re-downloads land in <name>.1, <name>.2, … Keeps the copies still in use (qBit, SAB queue, Sonarr queue) or else the newest one, and only deletes copies of the same size. Off by default.' },
+    ],
+  },
+  {
+    id: 'import-blocked-resolver',
+    name: 'Import-blocked resolver',
+    icon: <PackageCheck size={18} />,
+    trigger: 'auto',
+    short: 'Import downloads Sonarr blocks as "matched to series by ID", then clear their duplicates.',
+    description:
+      'Looks for Sonarr queue items blocked with "release was matched to series by ID. Automatic import is not possible". Sonarr grabbed these through an ID search, so its grab history already names the series and episodes; a downloadId manual-import probe resolves the files to exactly those episodes. For each blocked episode set it probes the newest copy, imports it only when every file is rejection-free and maps to the grabbed episodes, waits 15 minutes for the file to appear, then removes the other copies from Sonarr’s queue and the download client — without blocklisting, because the release itself is fine. A copy whose import does not land is skipped for a day and the next copy is tried.',
+    why:
+      'A release title that does not parse to its series (e.g. "Rage.of.Bahamut.Genesis" for the series "Rage of Bahamut") is grabbed by ID search but never auto-imported. The episode stays missing, so backfill searches and grabs the same release again every few days: by 2026-09-13 that was 460 grabs, one import, 58 blocked queue items and hundreds of GB of identical re-downloads.',
+    cadence: { key: 'intervals.importBlockedResolverMinutes', unit: 'minutes', min: 5 },
+    settings: [
+      { key: 'importBlockedResolverEnabled', label: 'Enabled', type: 'boolean', hint: 'Off by default. Dry-run is honoured.' },
+    ],
+    relatedSettings: [
+      { section: 'general', sectionLabel: 'General', field: 'dryRun' },
+    ],
   },
   {
     id: 'sub-extract',
@@ -296,6 +339,7 @@ export const JOBS: ReadonlyArray<JobMeta> = [
     settings: [
       { key: 'subExtractEnabled', label: 'Enabled', type: 'boolean', hint: 'Off by default. Requires ffmpeg in the image (bundled).' },
       { key: 'subExtractMaxPerRun', label: 'Max extractions per run', type: 'number', min: 1, step: 1, hint: 'Bounds ffmpeg work per tick.' },
+      { key: 'subExtractReplaceCorrupt', label: 'Replace corrupt videos via Sonarr', type: 'boolean', hint: 'Files ffprobe cannot open ("Invalid data found", "EBML header parsing failed") are always skipped and reported once. When on, and the file header confirms the damage, the episode file is deleted through Sonarr and its monitored episodes re-searched (max 5 per hour). Off by default.' },
     ],
   },
   {

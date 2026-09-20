@@ -193,6 +193,14 @@ open class SonarrClient(
         }.body<JsonElement?>()
     }
 
+    /** All episode files of a series (`path`, `id`, …). */
+    suspend fun getEpisodeFiles(seriesId: Long): JsonArray =
+        get("/api/v3/episodefile", mapOf("seriesId" to seriesId.toString())).jsonArray
+
+    /** Episodes linked to one episode file (one, or several for a multi-episode file). */
+    suspend fun getEpisodesForFile(episodeFileId: Long): JsonArray =
+        get("/api/v3/episode", mapOf("episodeFileId" to episodeFileId.toString())).jsonArray
+
     /**
      * List all Sonarr tags. Returns `[{id, label}, ...]`.
      */
@@ -320,25 +328,54 @@ open class SonarrClient(
             put("name", "ManualImport")
             put("importMode", "auto")
             putJsonArray("files") {
-                add(buildJsonObject {
-                    put("path", probedItem["path"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                    put("folderName", probedItem["folderName"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                    val series = probedItem["series"] as? JsonObject
-                    val seriesId = series?.get("id")?.jsonPrimitive?.longOrNull
-                    if (seriesId != null) put("seriesId", seriesId)
-                    val episodes = (probedItem["episodes"] as? JsonArray).orEmpty()
-                    putJsonArray("episodeIds") {
-                        for (e in episodes) {
-                            val id = (e as? JsonObject)?.get("id")?.jsonPrimitive?.longOrNull
-                            if (id != null) add(id)
-                        }
-                    }
-                    probedItem["quality"]?.let { put("quality", it) }
-                    probedItem["languages"]?.let { put("languages", it) }
-                    probedItem["releaseGroup"]?.jsonPrimitive?.contentOrNull?.let { put("releaseGroup", it) }
-                })
+                add(manualImportFile(probedItem, downloadId = null))
             }
         }) as JsonObject
+
+    /**
+     * Probe the files of a tracked download. Unlike the folder probe this
+     * uses the grab history, so a release Sonarr couldn't parse by title
+     * ("matched to series by ID") still resolves to its series + episodes.
+     * Don't add `seriesId`: with it Sonarr lists that series' library files
+     * instead of the download's.
+     */
+    suspend fun manualImportProbeForDownload(downloadId: String): JsonArray =
+        get("/api/v3/manualimport", mapOf(
+            "downloadId" to downloadId,
+            "filterExistingFiles" to "false",
+        )).jsonArray
+
+    /**
+     * ManualImport every probed file of one tracked download, tagged with its
+     * downloadId so Sonarr links the import to the grab and clears the queue
+     * item — what Sonarr's queue "Manual Import" button does.
+     */
+    suspend fun triggerManualImportForDownload(downloadId: String, probedItems: List<JsonObject>): JsonObject =
+        post("/api/v3/command", buildJsonObject {
+            put("name", "ManualImport")
+            put("importMode", "auto")
+            putJsonArray("files") {
+                for (item in probedItems) add(manualImportFile(item, downloadId))
+            }
+        }) as JsonObject
+
+    private fun manualImportFile(probedItem: JsonObject, downloadId: String?): JsonObject = buildJsonObject {
+        put("path", probedItem["path"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        put("folderName", probedItem["folderName"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        val seriesId = (probedItem["series"] as? JsonObject)?.get("id")?.jsonPrimitive?.longOrNull
+        if (seriesId != null) put("seriesId", seriesId)
+        putJsonArray("episodeIds") {
+            for (e in (probedItem["episodes"] as? JsonArray).orEmpty()) {
+                val id = (e as? JsonObject)?.get("id")?.jsonPrimitive?.longOrNull
+                if (id != null) add(id)
+            }
+        }
+        probedItem["quality"]?.let { put("quality", it) }
+        probedItem["languages"]?.let { put("languages", it) }
+        probedItem["releaseGroup"]?.jsonPrimitive?.contentOrNull?.let { put("releaseGroup", it) }
+        probedItem["indexerFlags"]?.let { put("indexerFlags", it) }
+        if (downloadId != null) put("downloadId", downloadId)
+    }
 
     private suspend fun get(path: String, params: Map<String, String> = emptyMap()): JsonElement =
         http.get("$root$path") {

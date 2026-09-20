@@ -66,6 +66,12 @@ class OrphanReaper(
      * them ("import_pending") for the operator to action manually.
      */
     private val autoImport: Boolean = true,
+    /**
+     * When true, each sweep first deletes redundant SAB copies of the same
+     * release (`<name>`, `<name>.1`, … — see [planRedundantCopies]), always
+     * keeping the active copies or else the newest one. Live-read.
+     */
+    private val dedupeCopies: () -> Boolean = { false },
 ) {
     private val logger = LoggerFactory.getLogger(OrphanReaper::class.java)
 
@@ -140,9 +146,10 @@ class OrphanReaper(
     suspend fun sweep(dryRun: Boolean): OrphanReport {
         val paths = cleanupPaths()
         val tracked = collectTrackedNames()
+        val active = if (dedupeCopies()) collectActiveNames() else null
         val report = OrphanReport()
         for (path in paths) {
-            sweepPath(Paths.get(path), tracked, dryRun, report)
+            sweepPath(Paths.get(path), tracked, active, dryRun, report)
         }
         logger.info(
             "orphan-reaper: paths={} matched={} deleted={} imported={} importPending={} kept={} emptyDirs={} dryRun={}",
@@ -155,6 +162,7 @@ class OrphanReaper(
     private suspend fun sweepPath(
         root: Path,
         tracked: Set<String>,
+        active: Set<String>?,
         dryRun: Boolean,
         report: OrphanReport,
     ) {
@@ -162,11 +170,15 @@ class OrphanReaper(
             logger.debug("orphan-reaper: skipping missing path {}", root)
             return
         }
-        val entries = try {
+        var entries = try {
             Files.list(root).use { it.toList() }
         } catch (e: Exception) {
             logger.warn("orphan-reaper: list failed for {}: {}", root, e.message)
             return
+        }
+        if (active != null) {
+            val removed = deleteRedundantCopies(entries, active, dryRun, report)
+            entries = entries.filter { it.name !in removed }
         }
         for (entry in entries) {
             if (entry.name in tracked) {
@@ -329,6 +341,71 @@ class OrphanReaper(
                 }
             }
         } catch (_: Exception) { /* skip */ }
+    }
+
+    /**
+     * Delete redundant copies among [entries] (directories only, grouped by
+     * [baseCopyName]); returns the names removed (or that would be, in dry run).
+     */
+    private fun deleteRedundantCopies(
+        entries: List<Path>,
+        active: Set<String>,
+        dryRun: Boolean,
+        report: OrphanReport,
+    ): Set<String> {
+        val dirs = entries.filter { Files.isDirectory(it) }
+        val groups = dirs.groupBy { baseCopyName(it.name) }.filterValues { it.size > 1 }
+        if (groups.isEmpty()) return emptySet()
+        val byName = mutableMapOf<String, Pair<Path, Long>>()
+        val candidates = groups.values.flatten().map { p ->
+            val (size, _) = aggregateStats(p)
+            byName[p.name] = p to size
+            CopyCandidate(
+                name = p.name,
+                sizeBytes = size,
+                modifiedMillis = runCatching { Files.getLastModifiedTime(p).toMillis() }.getOrDefault(0L),
+                active = p.name in active,
+            )
+        }
+        val doomed = planRedundantCopies(candidates)
+        for (name in doomed) {
+            val (path, size) = byName.getValue(name)
+            val copies = groups.getValue(baseCopyName(name)).size
+            deleteAction(path, size, "redundant copy of ${baseCopyName(name)} ($copies copies on disk)", dryRun, report)
+        }
+        if (doomed.isNotEmpty()) {
+            logger.info("orphan-reaper: {} redundant download copies {}", doomed.size, if (dryRun) "would be deleted [DRY RUN]" else "deleted")
+        }
+        return doomed.toSet()
+    }
+
+    /**
+     * Folder names still in use and never to be deduplicated away: qBittorrent
+     * torrents, SAB's *queue* (not history — completed SAB jobs are exactly
+     * the copies being cleaned), and the folders of Sonarr queue items.
+     * Returns null (dedupe skipped) if any source can't be read.
+     */
+    private suspend fun collectActiveNames(): Set<String>? {
+        val out = HashSet<String>()
+        return try {
+            for (t in qbit.getTorrents()) {
+                val obj = (t as? JsonObject) ?: continue
+                obj["name"]?.jsonPrimitive?.contentOrNull?.let(out::add)
+                obj["content_path"]?.jsonPrimitive?.contentOrNull?.let { out += it.substringAfterLast('/') }
+            }
+            for (s in sab.getQueue()) {
+                val obj = (s as? JsonObject) ?: continue
+                obj["filename"]?.jsonPrimitive?.contentOrNull?.let(out::add)
+            }
+            for (q in sonarr.getQueue()) {
+                val path = (q as? JsonObject)?.get("outputPath")?.jsonPrimitive?.contentOrNull ?: continue
+                out += path.split('/', '\\').filter { it.isNotEmpty() }
+            }
+            out
+        } catch (e: Exception) {
+            logger.warn("orphan-reaper: couldn't read active downloads, skipping copy dedupe: {}", e.message)
+            null
+        }
     }
 
     private suspend fun collectTrackedNames(): Set<String> {

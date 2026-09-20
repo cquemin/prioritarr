@@ -121,6 +121,8 @@ Cadences in the table are the code defaults.
 | **Tdarr pause (Plex-aware)** | 1 min | Pauses Tdarr's global transcoding while any Plex session is active; resumes when idle. Off by default; needs a Tdarr connection. |
 | **Sonarr watchdog** | 5 min | Detects a wedged Sonarr command queue and escalates app-restart ×3 → container restart via a scoped docker-socket-proxy. Off by default. |
 | **Plex watchdog** | 5 min | Probes the newest items in every Plex video library for entries with **zero media streams** (the signature of a dead Plex Media Scanner — new episodes then won't play and show no subtitles). Ladder: analyze+refresh → container restart via the docker-socket-proxy once Plex is idle → cooldown. Off by default; needs a Plex connection. |
+| **qBittorrent watchdog** | 2 min | Pings qBittorrent; after two failed probes starts (exited) or restarts (running, dead VPN namespace) its container via the docker-socket-proxy → cooldown. Re-syncs qBittorrent's listen port to gluetun's forwarded port, and pauses backfill / P1-fast / cutoff searches while qBittorrent is down. Off by default. |
+| **Import-blocked resolver** | 30 min | Imports Sonarr queue items blocked with "release was matched to series by ID" (grab history already names the episodes) after a rejection-free downloadId probe, then removes the leftover copies without blocklisting. Breaks the re-grab loop an unparseable release title causes. Off by default. |
 | **Sub-extract** | 30 min | Turns embedded ASS/SSA tracks into external `.srt` sidecars so Plex soft-serves anime instead of burning subs into a transcode. Walks P1-first, skips files that already have a sidecar. Also fires per-file on Sonarr import. Off by default. |
 | **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → Whisper JP→EN. Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
 
@@ -309,6 +311,10 @@ Optional: `API_KEY` (locks `/api/v2/*`), `CONFIG_PATH` (YAML seed), `PLEX_URL` +
 - **Tdarr pause** — `TDARR_URL`, `TDARR_API_KEY`, `TDARR_PAUSE_ENABLED`.
 - **Sonarr watchdog** — `SONARR_WATCHDOG_ENABLED`, `DOCKER_PROXY_URL`, `SONARR_CONTAINER_NAME` (default `sonarr`).
 - **Plex watchdog** — `PLEX_WATCHDOG_ENABLED`, `PLEX_CONTAINER_NAME` (default `plex`); shares `DOCKER_PROXY_URL`.
+- **Import-blocked resolver** — `IMPORT_BLOCKED_RESOLVER_ENABLED`.
+- **Orphan reaper copy dedupe** — `ORPHAN_REAPER_DEDUPE_COPIES` (deletes SAB `<name>.N` duplicates, keeping active copies or the newest).
+- **Corrupt video replacement** — `SUB_EXTRACT_REPLACE_CORRUPT` (sub-extract always skips unreadable containers; this also deletes them via Sonarr and re-searches).
+- **qBittorrent watchdog** — `QBIT_WATCHDOG_ENABLED`, `QBIT_WATCHDOG_PAUSE_SEARCHES` (default true), `QBIT_CONTAINER_NAME` (default `qbittorrent`), `VPN_CONTAINER_NAME` (default `vpn`), `GLUETUN_CONTROL_URL` (e.g. `http://vpn:8000`; gluetun must allow `GET /v1/portforward`); shares `DOCKER_PROXY_URL`.
 - **Sub-extract** — `SUB_EXTRACT_ENABLED`, `SUB_EXTRACT_PATHS`, `SUB_EXTRACT_LANGS`, `SUB_EXTRACT_MAX_PER_RUN`.
 - **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2).
 - **Search control** — `CANCEL_BACKFILL_FOR_PRIORITY` (default true).
@@ -376,6 +382,12 @@ intervals:
   plex_watchdog_analyze_wait_minutes: 5     # how long an analyze gets before it is judged failed
   plex_watchdog_cooldown_minutes: 120       # hold-off after the ladder is exhausted
   plex_watchdog_recent_items: 20            # newest N items probed per tick
+
+  qbit_watchdog_interval_minutes: 2         # qbit-watchdog cadence
+  qbit_watchdog_grace_minutes: 3            # wait after a container start/restart before the next attempt
+  qbit_watchdog_cooldown_minutes: 60        # hold-off after the ladder is exhausted
+
+  import_blocked_resolver_minutes: 30       # import-blocked-resolver cadence
 
   sub_extract_interval_minutes: 30          # sub-extract cadence
   sub_ladder_interval_minutes: 30           # sub-ladder cadence

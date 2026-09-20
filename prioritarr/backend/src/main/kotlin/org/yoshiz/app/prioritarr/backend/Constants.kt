@@ -48,6 +48,8 @@ object JobId {
     const val TDARR_PLEX_PAUSE = "tdarr-plex-pause"
     const val SONARR_WATCHDOG = "sonarr-watchdog"
     const val PLEX_WATCHDOG = "plex-watchdog"
+    const val QBIT_WATCHDOG = "qbit-watchdog"
+    const val IMPORT_BLOCKED_RESOLVER = "import-blocked-resolver"
     const val SUB_EXTRACT = "sub-extract"
     const val SUB_LADDER = "sub-ladder"
 }
