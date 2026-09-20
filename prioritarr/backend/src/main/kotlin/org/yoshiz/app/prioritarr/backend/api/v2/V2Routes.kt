@@ -1785,7 +1785,11 @@ fun Route.v2Routes(state: AppState) {
     put("/settings/new-arrival") {
         val body = call.receive<NewArrivalRequest>()
         if (body.maxAgeDays < 1) {
-            return@put call.respond(HttpStatusCode.BadRequest, "maxAgeDays must be >= 1")
+            throw ValidationException("maxAgeDays", "must be >= 1")
+        }
+        body.activatedAt?.let {
+            runCatching { java.time.OffsetDateTime.parse(it) }.getOrNull()
+                ?: throw ValidationException("activatedAt", "must be an ISO-8601 offset timestamp")
         }
         state.newArrivalSource.save(
             NewArrivalConfig(
