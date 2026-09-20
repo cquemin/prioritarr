@@ -205,7 +205,8 @@ git commit -m "feat(priority): add season-completeness and tag-resolution helper
 - Produces:
   - `data class NewArrivalConfig(enabled: Boolean = false, maxAgeDays: Int = 60, suppressTag: String = "prioritarr:bulk", forceTag: String = "prioritarr:boost", activatedAt: String? = null)` — `activatedAt` is an ISO-8601 offset string, null until first enable
   - `interface NewArrivalSource { fun current(): NewArrivalConfig; fun save(next: NewArrivalConfig); fun reset() }`
-  - `class DbNewArrivalSource(db: Database, baseline: NewArrivalConfig) : NewArrivalSource`
+  - `class DbNewArrivalSource(store: NewArrivalStore, baseline: NewArrivalConfig) : NewArrivalSource`
+  - `interface NewArrivalStore { fun read(): String?; fun write(value: String); fun clear() }` and `class DbNewArrivalStore(db: Database) : NewArrivalStore` — the seam that makes the stamping rule testable without a DB
   - `Database.getNewArrivalOverride(): String?`, `Database.setNewArrivalOverride(payload: String)`, `Database.clearNewArrivalOverride()`
 
 - [ ] **Step 1: Write the failing test**
