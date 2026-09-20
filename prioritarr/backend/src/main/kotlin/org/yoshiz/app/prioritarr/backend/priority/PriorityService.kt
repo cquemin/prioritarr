@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory
 import org.yoshiz.app.prioritarr.backend.clients.SonarrClient
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import org.yoshiz.app.prioritarr.backend.database.Database
+import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -35,6 +36,7 @@ class PriorityService(
     private val db: Database,
     private val thresholdsSource: ThresholdsSource,
     private val cacheTtlMinutes: Long,
+    private val newArrivalSource: NewArrivalSource,
 ) {
     private val logger = LoggerFactory.getLogger(PriorityService::class.java)
 
@@ -62,7 +64,12 @@ class PriorityService(
             return PriorityResult(priority = 3, label = "P3 A few unwatched", reason = "dependency_unreachable")
         }
 
-        val result = computePriority(snapshot, thresholdsSource.current())
+        val result = computePriority(
+            snapshot,
+            thresholdsSource.current(),
+            Instant.now(),
+            newArrivalSource.current(),
+        )
         val now = Database.nowIsoOffset()
         val ttl = priorityCacheTtlMinutes(cacheTtlMinutes, snapshot.historyDegraded)
         val expires = OffsetDateTime.now().plusMinutes(ttl).format(Database.ISO_OFFSET)
@@ -167,7 +174,7 @@ class PriorityService(
 
     suspend fun preview(seriesId: Long, overrides: PriorityThresholds): PriorityPreview? {
         val snap = try { buildSnapshot(seriesId) } catch (_: Exception) { null } ?: return null
-        val result = computePriority(snap, overrides)
+        val result = computePriority(snap, overrides, Instant.now(), newArrivalSource.current())
         return PriorityPreview(snapshot = snap, result = result, thresholds = overrides)
     }
 

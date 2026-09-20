@@ -299,12 +299,18 @@ fun main() {
         db = db,
         baseline = settings.priorityThresholds,
     )
+    val newArrivalSource = org.yoshiz.app.prioritarr.backend.enforcement.DbNewArrivalSource(
+        store = org.yoshiz.app.prioritarr.backend.enforcement.DbNewArrivalStore(db),
+        baseline = settings.newArrival,
+    )
+
     val priorityService = PriorityService(
         sonarr = sonarr,
         watchProviders = watchProviders,
         db = db,
         thresholdsSource = thresholdsSource,
         cacheTtlMinutes = settings.cache.priorityTtlMinutes.toLong(),
+        newArrivalSource = newArrivalSource,
     )
 
     val orphanReaper = org.yoshiz.app.prioritarr.backend.reconcile.OrphanReaper(
@@ -420,6 +426,7 @@ fun main() {
         p5RatchetSource = org.yoshiz.app.prioritarr.backend.enforcement.DbP5RatchetSource(
             db = db, baseline = settings.p5Ratchet,
         ),
+        newArrivalSource = newArrivalSource,
         mappings = mappings,
         priorityService = priorityService,
         thresholdsSource = thresholdsSource,

@@ -28,6 +28,7 @@ import kotlinx.serialization.json.put
 import org.yoshiz.app.prioritarr.backend.app.AppState
 import org.yoshiz.app.prioritarr.backend.app.appJson
 import org.yoshiz.app.prioritarr.backend.clients.SABClient
+import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.errors.NotFoundException
 import org.yoshiz.app.prioritarr.backend.liveSettings
 import org.yoshiz.app.prioritarr.backend.errors.UpstreamUnreachableException
@@ -53,6 +54,8 @@ import org.yoshiz.app.prioritarr.backend.schemas.ExternalLinks
 import org.yoshiz.app.prioritarr.backend.schemas.InjectSeriesMappingRequest
 import org.yoshiz.app.prioritarr.backend.schemas.ManagedDownloadWire
 import org.yoshiz.app.prioritarr.backend.schemas.MappingSnapshot
+import org.yoshiz.app.prioritarr.backend.schemas.NewArrivalRequest
+import org.yoshiz.app.prioritarr.backend.schemas.NewArrivalResponse
 import org.yoshiz.app.prioritarr.backend.schemas.PriorityResultWire
 import org.yoshiz.app.prioritarr.backend.schemas.LibrarySyncReport
 import org.yoshiz.app.prioritarr.backend.schemas.ManagedDownloadPreview
@@ -1759,6 +1762,54 @@ fun Route.v2Routes(state: AppState) {
     delete("/settings/p5-ratchet") {
         state.p5RatchetSource.reset()
         state.eventBus.publish("p5-ratchet-reset", kotlinx.serialization.json.JsonNull)
+        call.respond(HttpStatusCode.NoContent)
+    }
+
+    // New-arrival boost. GET returns the effective config; PUT persists a
+    // full new object; DELETE drops the override and falls back to the
+    // env/YAML baseline. Changes take effect on the next priority
+    // refresh -- no restart.
+    get("/settings/new-arrival") {
+        val s = state.newArrivalSource.current()
+        call.respond(
+            NewArrivalResponse(
+                enabled = s.enabled,
+                maxAgeDays = s.maxAgeDays,
+                suppressTag = s.suppressTag,
+                forceTag = s.forceTag,
+                activatedAt = s.activatedAt,
+            ),
+        )
+    }
+
+    put("/settings/new-arrival") {
+        val body = call.receive<NewArrivalRequest>()
+        if (body.maxAgeDays < 1) {
+            return@put call.respond(HttpStatusCode.BadRequest, "maxAgeDays must be >= 1")
+        }
+        state.newArrivalSource.save(
+            NewArrivalConfig(
+                enabled = body.enabled,
+                maxAgeDays = body.maxAgeDays,
+                suppressTag = body.suppressTag,
+                forceTag = body.forceTag,
+                activatedAt = body.activatedAt,
+            ),
+        )
+        val s = state.newArrivalSource.current()
+        call.respond(
+            NewArrivalResponse(
+                enabled = s.enabled,
+                maxAgeDays = s.maxAgeDays,
+                suppressTag = s.suppressTag,
+                forceTag = s.forceTag,
+                activatedAt = s.activatedAt,
+            ),
+        )
+    }
+
+    delete("/settings/new-arrival") {
+        state.newArrivalSource.reset()
         call.respond(HttpStatusCode.NoContent)
     }
 

@@ -1,10 +1,14 @@
 package org.yoshiz.app.prioritarr.backend.priority
 
+import org.slf4j.LoggerFactory
 import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+
+private val logger = LoggerFactory.getLogger("org.yoshiz.app.prioritarr.backend.priority.compute")
 
 /**
  * Compute P1..P5 for a series. First matching branch wins.
@@ -203,7 +207,8 @@ internal fun isNewArrival(
     val activatedAt = na.activatedAt ?: return false
     val activatedInstant = try {
         OffsetDateTime.parse(activatedAt).toInstant()
-    } catch (_: Exception) {
+    } catch (e: DateTimeParseException) {
+        logger.warn("new-arrival: unparseable activatedAt '{}', treating as not-activated: {}", activatedAt, e.message)
         return false
     }
     if (added.isBefore(activatedInstant)) return false

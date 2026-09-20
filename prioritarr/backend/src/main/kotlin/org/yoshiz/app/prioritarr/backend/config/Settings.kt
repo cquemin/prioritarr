@@ -675,7 +675,9 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
     var archive = ArchiveSettings()
     var traktUnmonitor = TraktUnmonitorSettings()
     var p5Ratchet = P5RatchetConfig()
-    var newArrival = NewArrivalConfig()
+    var newArrival = NewArrivalConfig(
+        enabled = (env("NEW_ARRIVAL_BOOST_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+    )
 
     if (configPath != null && File(configPath).exists()) {
         @Suppress("UNCHECKED_CAST")
@@ -772,6 +774,14 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
                 bandwidthThresholdPct = o.num("bandwidth_threshold_pct") { it.toDouble() } ?: p5Ratchet.bandwidthThresholdPct,
             )
         }
+        (root["new_arrival"] as? Map<*, *>)?.let { o ->
+            newArrival = newArrival.copy(
+                enabled = (o["enabled"] as? Boolean) ?: newArrival.enabled,
+                maxAgeDays = o.num("max_age_days") { it.toInt() } ?: newArrival.maxAgeDays,
+                suppressTag = (o["suppress_tag"] as? String) ?: newArrival.suppressTag,
+                forceTag = (o["force_tag"] as? String) ?: newArrival.forceTag,
+            )
+        }
         (root["bandwidth"] as? Map<*, *>)?.let { o ->
             bandwidth = bandwidth.copy(
                 maxMbps = o.num("max_mbps") { it.toInt() } ?: bandwidth.maxMbps,
@@ -844,6 +854,7 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
         archive = archive,
         traktUnmonitor = traktUnmonitor,
         p5Ratchet = p5Ratchet,
+        newArrival = newArrival,
         subExtractEnabled = (env("SUB_EXTRACT_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         subExtractPaths = env("SUB_EXTRACT_PATHS")
             ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }

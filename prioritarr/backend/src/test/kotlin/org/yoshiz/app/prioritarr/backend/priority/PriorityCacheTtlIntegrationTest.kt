@@ -11,8 +11,10 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.test.runTest
 import org.yoshiz.app.prioritarr.backend.clients.SonarrClient
+import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import org.yoshiz.app.prioritarr.backend.database.Database
+import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
 import java.io.File
 import java.nio.file.Files
 import java.time.OffsetDateTime
@@ -40,6 +42,12 @@ class PriorityCacheTtlIntegrationTest {
     private class FixedThresholds : ThresholdsSource {
         override fun current(): PriorityThresholds = PriorityThresholds()
         override fun save(next: PriorityThresholds) {}
+        override fun reset() {}
+    }
+
+    private class FixedNewArrival : NewArrivalSource {
+        override fun current(): NewArrivalConfig = NewArrivalConfig()
+        override fun save(next: NewArrivalConfig) {}
         override fun reset() {}
     }
 
@@ -89,6 +97,7 @@ class PriorityCacheTtlIntegrationTest {
             db = db,
             thresholdsSource = FixedThresholds(),
             cacheTtlMinutes = 60,
+            newArrivalSource = FixedNewArrival(),
         )
 
         service.priorityForSeries(1)
@@ -105,6 +114,7 @@ class PriorityCacheTtlIntegrationTest {
             db = db,
             thresholdsSource = FixedThresholds(),
             cacheTtlMinutes = 60,
+            newArrivalSource = FixedNewArrival(),
         )
 
         service.priorityForSeries(2)

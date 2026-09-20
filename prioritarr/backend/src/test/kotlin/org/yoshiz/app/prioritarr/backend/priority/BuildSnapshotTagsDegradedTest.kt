@@ -12,8 +12,10 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.test.runTest
 import org.yoshiz.app.prioritarr.backend.clients.SonarrClient
+import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import org.yoshiz.app.prioritarr.backend.database.Database
+import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -46,6 +48,12 @@ class BuildSnapshotTagsDegradedTest {
     private class FixedThresholds : ThresholdsSource {
         override fun current(): PriorityThresholds = PriorityThresholds()
         override fun save(next: PriorityThresholds) {}
+        override fun reset() {}
+    }
+
+    private class FixedNewArrival : NewArrivalSource {
+        override fun current(): NewArrivalConfig = NewArrivalConfig()
+        override fun save(next: NewArrivalConfig) {}
         override fun reset() {}
     }
 
@@ -93,6 +101,7 @@ class BuildSnapshotTagsDegradedTest {
         db = Database(tempDb.absolutePath),
         thresholdsSource = FixedThresholds(),
         cacheTtlMinutes = 60,
+        newArrivalSource = FixedNewArrival(),
     )
 
     @Test fun a_thrown_tag_fetch_marks_the_snapshot_degraded_with_no_labels() = runTest {
