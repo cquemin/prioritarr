@@ -12,3 +12,6 @@ state.db
 
 # Subagent-driven-development scratch (ledgers, briefs, review packages)
 .superpowers/
+
+# Git worktrees (isolated workspaces)
+.worktrees/
