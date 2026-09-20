@@ -199,6 +199,41 @@ data class P5RatchetConfig(
 )
 
 /**
+ * New-arrival boost. A series a human just added has watched=0 and
+ * everything missing, so it matches no engagement gate and falls to the
+ * P5 catch-all -- the band swept last and paused whenever a P1 is in
+ * flight. This branch lifts it to P1 until its first season is on disk.
+ *
+ * Attribution cannot be read from Sonarr (the series record has no
+ * "added by" field, and the Sonarr UI cannot stamp a tag on add), so
+ * the polarity is inverted: boost is the default, and the bulk import
+ * script opts out with [suppressTag].
+ *
+ * Safety:
+ *   - Default OFF; operator opts in via the UI or YAML.
+ *   - [activatedAt] gates eligibility so enabling the feature cannot
+ *     promote the existing library en masse.
+ *   - [maxAgeDays] bounds the hold, so an unobtainable episode in
+ *     season 1 cannot pin a series at P1 forever.
+ */
+@kotlinx.serialization.Serializable
+data class NewArrivalConfig(
+    val enabled: Boolean = false,
+    /** Eligibility window on `series.added`, and the hold backstop. */
+    val maxAgeDays: Int = 60,
+    /** Sonarr tag that opts a series out of the boost. */
+    val suppressTag: String = "prioritarr:bulk",
+    /** Sonarr tag that forces a series in, overriding age and suppression. */
+    val forceTag: String = "prioritarr:boost",
+    /**
+     * ISO-8601 offset timestamp, set the first time [enabled] flips
+     * false -> true. Series added before this are never boosted.
+     * Null until first enable.
+     */
+    val activatedAt: String? = null,
+)
+
+/**
  * Archive-watched-episodes feature. Periodically sweeps the library
  * and removes episodes that have been watched AND fall outside the
  * "keep" window (latest season, or last N episodes if that season
@@ -357,6 +392,7 @@ data class Settings(
     val archive: ArchiveSettings = ArchiveSettings(),
     val traktUnmonitor: TraktUnmonitorSettings = TraktUnmonitorSettings(),
     val p5Ratchet: P5RatchetConfig = P5RatchetConfig(),
+    val newArrival: NewArrivalConfig = NewArrivalConfig(),
 
     /** Paths swept by the OrphanReaper. Empty list disables the reaper. */
     val orphanReaperPaths: List<String> = listOf(
@@ -639,6 +675,7 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
     var archive = ArchiveSettings()
     var traktUnmonitor = TraktUnmonitorSettings()
     var p5Ratchet = P5RatchetConfig()
+    var newArrival = NewArrivalConfig()
 
     if (configPath != null && File(configPath).exists()) {
         @Suppress("UNCHECKED_CAST")
