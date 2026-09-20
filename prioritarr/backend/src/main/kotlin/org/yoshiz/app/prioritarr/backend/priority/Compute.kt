@@ -1,8 +1,10 @@
 package org.yoshiz.app.prioritarr.backend.priority
 
+import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Compute P1..P5 for a series. First matching branch wins.
@@ -33,6 +35,7 @@ fun computePriority(
     snap: SeriesSnapshot,
     t: PriorityThresholds,
     now: Instant = Instant.now(),
+    na: NewArrivalConfig = NewArrivalConfig(),
 ): PriorityResult {
     val aired = snap.monitoredEpisodesAired
     val watched = snap.monitoredEpisodesWatched
@@ -54,6 +57,21 @@ fun computePriority(
             priority = 5,
             label = "P5 Nothing to download",
             reason = "watched=$watched, aired=$aired, missing=0, status=fully_downloaded",
+        )
+    }
+
+    // ---- Gate 0b: new arrival ----
+    // A series a human just added has watched=0 and everything missing,
+    // so every engagement gate below fails and it lands in the P5
+    // catch-all -- swept last, paused whenever a P1 is in flight. Lift
+    // it to P1 until its first season is on disk so it downloads first
+    // and, via the P1/P2 episode pass, in air-date order.
+    if (isNewArrival(snap, na, now)) {
+        return PriorityResult(
+            priority = 1,
+            label = "P1 New arrival",
+            reason = "added=${snap.addedAt}, missing=$missing, " +
+                "season1_complete=false, tags=${snap.tagLabels.joinToString("|").ifEmpty { "none" }}",
         )
     }
 
@@ -159,3 +177,40 @@ private fun daysBetween(from: Instant, to: Instant): Int =
 /** Matches Python's `f"{watch_pct:.0%}"` — zero decimals, percent sign. */
 private fun pct(value: Double): String =
     "${(value * 100).toInt()}%"
+
+/**
+ * Eligibility for the new-arrival boost.
+ *
+ * Attribution cannot be read from Sonarr, so boost is the default and
+ * the bulk import script opts out via [NewArrivalConfig.suppressTag].
+ * [NewArrivalConfig.forceTag] overrides both the age window and
+ * suppression -- but never the activation gate, which exists to stop a
+ * pre-existing library from stampeding into P1.
+ */
+internal fun isNewArrival(
+    snap: SeriesSnapshot,
+    na: NewArrivalConfig,
+    now: Instant,
+): Boolean {
+    if (!na.enabled) return false
+    // Fail closed: without a trustworthy tag map we cannot tell a bulk
+    // import from a human add, and boost is the default.
+    if (snap.tagsDegraded) return false
+    if (snap.earliestSeasonComplete) return false
+
+    val added = snap.addedAt ?: return false
+
+    val activatedAt = na.activatedAt ?: return false
+    val activatedInstant = try {
+        OffsetDateTime.parse(activatedAt).toInstant()
+    } catch (_: Exception) {
+        return false
+    }
+    if (added.isBefore(activatedInstant)) return false
+
+    val forced = na.forceTag.isNotEmpty() && na.forceTag in snap.tagLabels
+    if (forced) return true
+
+    if (na.suppressTag.isNotEmpty() && na.suppressTag in snap.tagLabels) return false
+    return daysBetween(added, now) <= na.maxAgeDays
+}

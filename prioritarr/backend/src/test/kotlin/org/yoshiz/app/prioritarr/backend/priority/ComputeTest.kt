@@ -1,5 +1,6 @@
 package org.yoshiz.app.prioritarr.backend.priority
 
+import org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import java.time.Duration
 import java.time.Instant
@@ -290,6 +291,118 @@ class ComputeTest {
             computePriority(s, t, now).priority,
             computePriority(s, t.copy(p5WhenNothingToDownload = false), now).priority,
         )
+    }
+
+    // ---------- New arrival ----------
+
+    private val activated = "2026-04-01T00:00:00Z"
+    private val na = NewArrivalConfig(enabled = true, activatedAt = activated)
+
+    /** A freshly added series: nothing watched, everything missing. */
+    private fun naSnap(
+        addedDaysAgo: Int? = 3,
+        tags: Set<String> = emptySet(),
+        seasonComplete: Boolean = false,
+        tagsDegraded: Boolean = false,
+        missing: Int = 12,
+    ) = SeriesSnapshot(
+        seriesId = 1,
+        title = "New Show",
+        tvdbId = 999,
+        monitoredSeasons = 1,
+        monitoredEpisodesAired = 12,
+        monitoredEpisodesWatched = 0,
+        lastWatchedAt = null,
+        episodeReleaseDate = null,
+        previousEpisodeReleaseDate = null,
+        monitoredMissingEpisodes = missing,
+        addedAt = addedDaysAgo?.let { now.minus(Duration.ofDays(it.toLong())) },
+        tagLabels = tags,
+        earliestSeasonComplete = seasonComplete,
+        tagsDegraded = tagsDegraded,
+    )
+
+    @Test fun new_arrival_without_the_feature_is_still_p5() {
+        assertEquals(5, computePriority(naSnap(), t, now).priority)
+    }
+
+    @Test fun new_arrival_is_p1_when_enabled() {
+        val r = computePriority(naSnap(), t, now, na)
+        assertEquals(1, r.priority)
+        assertEquals("P1 New arrival", r.label)
+    }
+
+    @Test fun new_arrival_suppressed_by_the_bulk_tag() {
+        assertEquals(5, computePriority(naSnap(tags = setOf("prioritarr:bulk")), t, now, na).priority)
+    }
+
+    @Test fun force_tag_beats_the_bulk_tag() {
+        val tags = setOf("prioritarr:bulk", "prioritarr:boost")
+        assertEquals(1, computePriority(naSnap(tags = tags), t, now, na).priority)
+    }
+
+    @Test fun force_tag_beats_the_age_window() {
+        // added INSIDE the activation window but OUTSIDE maxAgeDays, so
+        // this isolates rule 2. (A 400-day-old add would also trip the
+        // activation gate, which the force tag must never beat.)
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = activated, maxAgeDays = 2)
+        val s = naSnap(addedDaysAgo = 10, tags = setOf("prioritarr:boost"))
+        assertEquals(1, computePriority(s, t, now, cfg).priority)
+    }
+
+    @Test fun series_added_before_activation_is_never_boosted() {
+        // added 2026-04-18 minus 400d = 2025-03, well before activatedAt.
+        val s = naSnap(addedDaysAgo = 400)
+        assertEquals(5, computePriority(s, t, now, na).priority)
+    }
+
+    @Test fun force_tag_does_not_beat_the_activation_gate() {
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = "2026-04-17T00:00:00Z")
+        val s = naSnap(addedDaysAgo = 30, tags = setOf("prioritarr:boost"))
+        assertEquals(5, computePriority(s, t, now, cfg).priority)
+    }
+
+    @Test fun older_than_max_age_is_not_boosted() {
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = activated, maxAgeDays = 2)
+        assertEquals(5, computePriority(naSnap(addedDaysAgo = 10), t, now, cfg).priority)
+    }
+
+    @Test fun boost_releases_when_the_first_season_is_complete() {
+        assertEquals(5, computePriority(naSnap(seasonComplete = true), t, now, na).priority)
+    }
+
+    @Test fun degraded_tags_skip_the_boost() {
+        assertEquals(5, computePriority(naSnap(tagsDegraded = true), t, now, na).priority)
+    }
+
+    @Test fun missing_added_timestamp_is_not_boosted() {
+        assertEquals(5, computePriority(naSnap(addedDaysAgo = null), t, now, na).priority)
+    }
+
+    @Test fun nothing_to_download_still_wins_over_new_arrival() {
+        // Branch ordering guard: the missing==0 gate must stay first.
+        val r = computePriority(naSnap(missing = 0), t, now, na)
+        assertEquals(5, r.priority)
+        assertEquals("P5 Nothing to download", r.label)
+    }
+
+    @Test fun new_arrival_reason_is_pure_key_value() {
+        val reason = computePriority(naSnap(), t, now, na).reason
+        assertTrue(reason.split(", ").all { it.contains("=") }, "reason not k=v: $reason")
+    }
+
+    @Test fun a_future_added_timestamp_is_still_eligible() {
+        // Clock skew between Sonarr and prioritarr. maxAgeDays is a lower
+        // bound on `added`, not an upper one, so a future stamp qualifies.
+        val s = naSnap(addedDaysAgo = -2)
+        assertEquals(1, computePriority(s, t, now, na).priority)
+    }
+
+    @Test fun config_without_activated_at_never_boosts() {
+        // Belt and braces: an override written by hand with no
+        // activatedAt must not promote anything.
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = null)
+        assertEquals(5, computePriority(naSnap(), t, now, cfg).priority)
     }
 
 }
