@@ -205,7 +205,8 @@ git commit -m "feat(priority): add season-completeness and tag-resolution helper
 - Produces:
   - `data class NewArrivalConfig(enabled: Boolean = false, maxAgeDays: Int = 60, suppressTag: String = "prioritarr:bulk", forceTag: String = "prioritarr:boost", activatedAt: String? = null)` — `activatedAt` is an ISO-8601 offset string, null until first enable
   - `interface NewArrivalSource { fun current(): NewArrivalConfig; fun save(next: NewArrivalConfig); fun reset() }`
-  - `class DbNewArrivalSource(db: Database, baseline: NewArrivalConfig) : NewArrivalSource`
+  - `class DbNewArrivalSource(store: NewArrivalStore, baseline: NewArrivalConfig) : NewArrivalSource`
+  - `interface NewArrivalStore { fun read(): String?; fun write(value: String); fun clear() }` and `class DbNewArrivalStore(db: Database) : NewArrivalStore` — the seam that makes the stamping rule testable without a DB
   - `Database.getNewArrivalOverride(): String?`, `Database.setNewArrivalOverride(payload: String)`, `Database.clearNewArrivalOverride()`
 
 - [ ] **Step 1: Write the failing test**
@@ -681,8 +682,12 @@ Append to `ComputeTest.kt`. Note the local `naSnap` helper — the existing `sna
     }
 
     @Test fun force_tag_beats_the_age_window() {
-        val s = naSnap(addedDaysAgo = 400, tags = setOf("prioritarr:boost"))
-        assertEquals(1, computePriority(s, t, now, na).priority)
+        // added INSIDE the activation window but OUTSIDE maxAgeDays, so
+        // this isolates rule 2. (A 400-day-old add would also trip the
+        // activation gate, which the force tag must never beat.)
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = activated, maxAgeDays = 2)
+        val s = naSnap(addedDaysAgo = 10, tags = setOf("prioritarr:boost"))
+        assertEquals(1, computePriority(s, t, now, cfg).priority)
     }
 
     @Test fun series_added_before_activation_is_never_boosted() {
@@ -828,7 +833,7 @@ Add `import java.time.OffsetDateTime` to `Compute.kt`.
 - [ ] **Step 4: Run the full suite**
 
 Run: `cd prioritarr && ./gradlew :backend:test`
-Expected: PASS — the 13 new ComputeTest cases plus every pre-existing test. Any pre-existing failure means the branch is not additive; fix before committing.
+Expected: PASS — the 15 new ComputeTest cases plus every pre-existing test. Any pre-existing failure means the branch is not additive; fix before committing.
 
 - [ ] **Step 5: Commit**
 

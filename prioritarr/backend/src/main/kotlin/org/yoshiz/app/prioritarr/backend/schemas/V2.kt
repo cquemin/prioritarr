@@ -300,6 +300,29 @@ data class P5RatchetResponse(
 )
 
 /**
+ * Mirrors [org.yoshiz.app.prioritarr.backend.config.NewArrivalConfig] exactly so the
+ * settings card can round-trip it.
+ */
+@kotlinx.serialization.Serializable
+data class NewArrivalRequest(
+    val enabled: Boolean,
+    val maxAgeDays: Int,
+    val suppressTag: String,
+    val forceTag: String,
+    /** Null leaves the stamped value alone; a value resets the window. */
+    val activatedAt: String? = null,
+)
+
+@kotlinx.serialization.Serializable
+data class NewArrivalResponse(
+    val enabled: Boolean,
+    val maxAgeDays: Int,
+    val suppressTag: String,
+    val forceTag: String,
+    val activatedAt: String?,
+)
+
+/**
  * One log entry surfaced for a specific download. `source` points
  * back to the system that emitted it (sonarr / qbit / sab) so the
  * UI can label rows, e.g. "Sonarr · Grabbed release …".

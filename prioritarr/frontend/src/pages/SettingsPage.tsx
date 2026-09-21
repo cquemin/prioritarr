@@ -24,13 +24,16 @@ import {
   useTraktAuthRefresh,
   useTraktUnmonitorSweep,
   useMappings,
+  useNewArrival,
   useOrphanSweep,
   useOrphans,
   useP5Ratchet,
   usePriorityPreview,
   useResetBandwidth,
+  useResetNewArrival,
   useResetP5Ratchet,
   useSaveBandwidth,
+  useSaveNewArrival,
   useSaveP5Ratchet,
   useProbeOrphan,
   useRefreshMappings,
@@ -42,13 +45,14 @@ import {
   useSettings,
   useThresholds,
   type BandwidthSettings,
+  type NewArrivalSettings,
   type OrphanAuditRow,
   type OrphanProbeResult,
   type P5RatchetSettings,
   type PriorityPreviewEntry,
   type PriorityThresholds,
 } from '../hooks/queries'
-import { PRIORITY_CLASS, PRIORITY_LABELS } from '../lib/priority'
+import { PRIORITY_CLASS, PRIORITY_LABELS, priorityLabel } from '../lib/priority'
 import { useAuth } from '../hooks/useAuth'
 import { SyncDirectionSelect } from '../components/SyncDirectionSelect'
 
@@ -584,6 +588,7 @@ function PriorityRulesSection() {
         subtitle="Tuning knobs for each P-class. Edits apply to the priority cache on save (next refresh)."
       />
       <ThresholdsPanel />
+      <NewArrivalPanel />
     </>
   )
 }
@@ -1648,14 +1653,19 @@ function SandboxCard({ entry, loading = false }: { entry: PriorityPreviewEntry; 
         <span className="ml-auto flex items-center gap-2">
           {prev && (
             <>
+              {/* `previous.label` is always the coarse "P{n}" the
+                  priority-cache read-path emits (the cache table has no
+                  label column -- see Important 3), so derive the
+                  richer wording the same way the series list does:
+                  from the reason string's season1_complete= marker. */}
               <span className={`px-2 py-0.5 text-xs rounded border ${PRIORITY_CLASS[prev.priority]}`}>
-                {PRIORITY_LABELS[prev.priority] ?? `P${prev.priority}`}
+                {priorityLabel(prev.priority, prev.reason)}
               </span>
               <span className="opacity-50">→</span>
             </>
           )}
           <span className={`px-2 py-0.5 text-xs rounded border ${PRIORITY_CLASS[next.priority]} ${changed ? 'ring-2 ring-accent' : ''}`}>
-            {PRIORITY_LABELS[next.priority] ?? `P${next.priority}`}
+            {priorityLabel(next.priority, next.reason)}
           </span>
         </span>
       </div>
@@ -2504,6 +2514,166 @@ function P5RatchetInline() {
   )
 }
 
+/**
+ * New-arrival boost — lifts a freshly added series to P1 until its
+ * first season is on disk, so it downloads first instead of last.
+ * Its own card (not nested, unlike the P5 ratchet inline block above)
+ * because it isn't a per-priority threshold knob — it's a standalone
+ * gate that runs before the threshold ladder. Same layout idioms as
+ * P5RatchetInline (heading + description, action buttons top-right,
+ * field grid below) for visual consistency.
+ *
+ * Default-on: Sonarr has no "added by" field and its own Add Series
+ * dialog can't stamp a tag, so anything added via Seerr, the Plex
+ * watchlist, or the Sonarr UI gets the boost. A bulk import script is
+ * the one actor that can reliably identify itself, so it opts OUT by
+ * tagging the series (suppressTag) instead of the feature opting
+ * everything in.
+ *
+ * activatedAt is a safety backstop, not a preference: this operator's
+ * Sonarr holds hundreds of pre-existing series, most with an
+ * incomplete season 1. Series added before the stamp are never
+ * boosted — without it, turning the feature on would promote the
+ * whole existing library to P1 at once. It's shown read-only; "Reset
+ * activation window" is the only way to move it, and it always moves
+ * it to now.
+ */
+function NewArrivalPanel() {
+  const live = useNewArrival()
+  const save = useSaveNewArrival()
+  const reset = useResetNewArrival()
+  const [draft, setDraft] = useState<NewArrivalSettings | null>(null)
+
+  // Same rationale as P5RatchetInline/BandwidthPanel: the query
+  // refetches every 10s, so live.data gets a new reference each tick.
+  // Memoize by value so that doesn't clobber in-progress edits.
+  const liveSettings = useMemo<NewArrivalSettings | null>(() => {
+    if (!live.data) return null
+    return {
+      enabled: live.data.enabled,
+      maxAgeDays: live.data.maxAgeDays,
+      suppressTag: live.data.suppressTag,
+      forceTag: live.data.forceTag,
+      activatedAt: live.data.activatedAt,
+    }
+  }, [
+    live.data?.enabled,
+    live.data?.maxAgeDays,
+    live.data?.suppressTag,
+    live.data?.forceTag,
+    live.data?.activatedAt,
+  ])
+
+  useEffect(() => {
+    if (liveSettings) setDraft(liveSettings)
+  }, [liveSettings])
+
+  if (live.isLoading || !draft || !live.data || !liveSettings) {
+    return (
+      <div className="bg-surface-1 rounded-lg border border-surface-3 p-4">
+        <h2 className="font-semibold">New-arrival boost</h2>
+        <p className="text-xs opacity-70 mt-1">Loading…</p>
+      </div>
+    )
+  }
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(liveSettings)
+
+  return (
+    <div className="bg-surface-1 rounded-lg border border-surface-3 p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <h2 className="font-semibold">New-arrival boost</h2>
+          <p className="text-xs opacity-70 mt-0.5">
+            A series you just added has nothing watched and everything missing, so it
+            would otherwise fall to P5 — the band that downloads last. This lifts it to
+            P1 until its first season is complete. The boost is the default: anything
+            you add from Seerr, the Plex watchlist or the Sonarr UI gets it. A bulk
+            import script opts out by tagging the series.
+          </p>
+        </div>
+        <div className="flex gap-2 shrink-0">
+          <ActionButton
+            variant="secondary"
+            size="sm"
+            loading={reset.isPending}
+            loadingLabel="Resetting…"
+            onClick={async () => {
+              if (!confirm('Reset new-arrival boost settings to env/YAML baseline?')) return
+              await reset.mutateAsync()
+            }}
+          >
+            Reset
+          </ActionButton>
+          <ActionButton
+            variant="primary"
+            size="sm"
+            loading={save.isPending}
+            disabled={!dirty}
+            loadingLabel="Saving…"
+            onClick={() => save.mutate(draft)}
+          >
+            {dirty ? 'Save' : 'Saved'}
+          </ActionButton>
+        </div>
+      </div>
+
+      {save.error && (
+        <div className="text-xs text-red-400 font-mono">
+          {String((save.error as Error).message ?? save.error)}
+        </div>
+      )}
+
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={draft.enabled}
+          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+        />
+        <span>Enable new-arrival boost</span>
+      </label>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <NumberField label="Eligibility window (days)"
+          hint="Also the backstop: a season 1 with an unobtainable episode cannot hold P1 past this."
+          value={draft.maxAgeDays} min={1} step={1}
+          onChange={(v) => setDraft({ ...draft, maxAgeDays: v })} />
+        <TextField label="Suppress tag"
+          hint="Series tagged with this are excluded from the boost, even if newly added — the bulk-import opt-out."
+          value={draft.suppressTag} placeholder="prioritarr:bulk"
+          onChange={(v) => setDraft({ ...draft, suppressTag: v })} />
+        <TextField label="Force tag"
+          hint="Overrides the window and the suppress tag — but never the activation window."
+          value={draft.forceTag} placeholder="prioritarr:boost"
+          onChange={(v) => setDraft({ ...draft, forceTag: v })} />
+        <div className="flex flex-col text-xs space-y-1">
+          <span className="opacity-80">Activation window</span>
+          <div className="bg-surface-0 border border-surface-3 rounded px-2 py-1 font-mono text-sm">
+            {draft.activatedAt ? new Date(draft.activatedAt).toLocaleString() : 'not set'}
+          </div>
+          <span className="opacity-50">
+            Series added before this are never boosted. This is what stops your
+            existing library being promoted when you enable the feature.
+          </span>
+          <ActionButton
+            variant="secondary"
+            size="sm"
+            className="self-start"
+            loading={save.isPending}
+            onClick={async () => {
+              const next = { ...draft, activatedAt: new Date().toISOString() }
+              setDraft(next)
+              await save.mutateAsync(next)
+            }}
+          >
+            Reset activation window
+          </ActionButton>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function NumberField({ label, hint, value, min, max, step, onChange }: {
   label: string; hint: string; value: number; min?: number; max?: number; step?: number;
   onChange: (v: number) => void
@@ -2519,15 +2689,15 @@ function NumberField({ label, hint, value, min, max, step, onChange }: {
   )
 }
 
-function TextField({ label, hint, value, onChange }: {
-  label: string; hint: string; value: string; onChange: (v: string) => void
+function TextField({ label, hint, value, onChange, placeholder = 'HH:MM' }: {
+  label: string; hint: string; value: string; onChange: (v: string) => void; placeholder?: string
 }) {
   return (
     <label className="flex flex-col text-xs space-y-1">
       <span className="opacity-80">{label}</span>
       <input type="text" value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="HH:MM"
+        placeholder={placeholder}
         className="bg-surface-0 border border-surface-3 rounded px-2 py-1 font-mono text-sm" />
       <span className="opacity-50">{hint}</span>
     </label>

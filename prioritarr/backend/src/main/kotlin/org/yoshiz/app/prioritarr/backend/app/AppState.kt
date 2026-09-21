@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.yoshiz.app.prioritarr.backend.clients.DownloadClient
 import org.yoshiz.app.prioritarr.backend.enforcement.BandwidthSource
 import org.yoshiz.app.prioritarr.backend.enforcement.DownloadTelemetry
+import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
 import org.yoshiz.app.prioritarr.backend.enforcement.P5RatchetSource
 import org.yoshiz.app.prioritarr.backend.clients.QBitClient
 import org.yoshiz.app.prioritarr.backend.clients.SABClient
@@ -51,6 +52,7 @@ data class AppState(
     val bandwidthSource: BandwidthSource,
     /** Live-editable P5 ratchet config. Reconciler and backfill sweep read this each tick. */
     val p5RatchetSource: P5RatchetSource,
+    val newArrivalSource: NewArrivalSource,
     val mappings: MappingState,
     val priorityService: PriorityService,
     val thresholdsSource: ThresholdsSource,

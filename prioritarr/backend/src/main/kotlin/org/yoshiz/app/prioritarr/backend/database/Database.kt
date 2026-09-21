@@ -478,6 +478,21 @@ class Database(dbPath: String) {
     }
 
     // ------------------------------------------------------------------
+    // app_new_arrival_overrides
+    // ------------------------------------------------------------------
+
+    fun getNewArrivalOverride(): String? =
+        q.selectNewArrivalOverride().executeAsOneOrNull()
+
+    fun setNewArrivalOverride(payload: String) {
+        q.upsertNewArrivalOverride(payload, nowIsoOffset())
+    }
+
+    fun clearNewArrivalOverride() {
+        q.deleteNewArrivalOverride()
+    }
+
+    // ------------------------------------------------------------------
     // provider_health
     // ------------------------------------------------------------------
 

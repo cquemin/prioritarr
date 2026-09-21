@@ -14,6 +14,8 @@ import org.slf4j.LoggerFactory
 import org.yoshiz.app.prioritarr.backend.clients.SonarrClient
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import org.yoshiz.app.prioritarr.backend.database.Database
+import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -35,8 +37,70 @@ class PriorityService(
     private val db: Database,
     private val thresholdsSource: ThresholdsSource,
     private val cacheTtlMinutes: Long,
+    private val newArrivalSource: NewArrivalSource,
 ) {
     private val logger = LoggerFactory.getLogger(PriorityService::class.java)
+
+    /**
+     * TTL-memoised copy of Sonarr's tag map (id -> label), used only by
+     * the new-arrival boost's tag matching. The map is small and
+     * changes rarely -- see Spec "Data flow" -- so it is fetched at
+     * most once per [cacheTtlMinutes] window rather than once per
+     * series. A failed fetch is memoised too, for the shorter
+     * [DEGRADED_PRIORITY_CACHE_TTL_MINUTES] window, so a sustained
+     * Sonarr tag-endpoint outage logs one WARN per window instead of
+     * one per series evaluated in that window.
+     *
+     * [Volatile] rather than a mutex: this is a best-effort memoisation
+     * of a cheap, idempotent read, so a benign race between two
+     * concurrent snapshot builds (both miss the cache and both refetch)
+     * is acceptable -- same tradeoff [org.yoshiz.app.prioritarr.backend.clients.TraktClient]
+     * makes for its own hot-swappable state.
+     */
+    private data class TagCacheEntry(val tags: Map<Long, String>, val degraded: Boolean, val expiresAt: Instant)
+
+    @Volatile
+    private var tagCache: TagCacheEntry? = null
+
+    /**
+     * Resolve the Sonarr tag map, but only when the new-arrival boost
+     * is enabled -- a disabled feature must not pay for a Sonarr round
+     * trip it never uses, and must not report [SeriesSnapshot.tagsDegraded]
+     * (a disabled feature is never "degraded", it's just off).
+     */
+    private suspend fun resolveTagMap(seriesId: Long): Pair<Map<Long, String>, Boolean> {
+        if (!newArrivalSource.current().enabled) return emptyMap<Long, String>() to false
+
+        val now = Instant.now()
+        tagCache?.let { cached -> if (now < cached.expiresAt) return cached.tags to cached.degraded }
+
+        return try {
+            val fresh = sonarr.listTags().associate { el ->
+                val o = el.jsonObject
+                // Sonarr tag ids are always non-negative, so -1L can never
+                // collide with a real id or with a series' seriesTagIds --
+                // it's a safe sentinel key for a malformed entry rather
+                // than one worth dropping from the map entirely.
+                (o["id"]?.jsonPrimitive?.longOrNull ?: -1L) to
+                    (o["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            }
+            tagCache = TagCacheEntry(fresh, degraded = false, expiresAt = now.plus(Duration.ofMinutes(cacheTtlMinutes)))
+            fresh to false
+        } catch (e: Exception) {
+            // Fail CLOSED: because the new-arrival boost is default-on, an
+            // unreadable tag map could otherwise promote a whole bulk
+            // import, so the snapshot is marked degraded and the cascade
+            // skips the boost. Memoised (briefly) so a sustained outage
+            // doesn't re-log and re-fail this same call for every series.
+            logger.warn("tag fetch failed for series {}: {}", seriesId, e.message)
+            tagCache = TagCacheEntry(
+                emptyMap(),
+                degraded = true,
+                expiresAt = now.plus(Duration.ofMinutes(DEGRADED_PRIORITY_CACHE_TTL_MINUTES)),
+            )
+            emptyMap<Long, String>() to true
+        }
+    }
 
     suspend fun priorityForSeries(seriesId: Long): PriorityResult {
         db.getPriorityCache(seriesId)?.let { row ->
@@ -62,7 +126,12 @@ class PriorityService(
             return PriorityResult(priority = 3, label = "P3 A few unwatched", reason = "dependency_unreachable")
         }
 
-        val result = computePriority(snapshot, thresholdsSource.current())
+        val result = computePriority(
+            snapshot,
+            thresholdsSource.current(),
+            Instant.now(),
+            newArrivalSource.current(),
+        )
         val now = Database.nowIsoOffset()
         val ttl = priorityCacheTtlMinutes(cacheTtlMinutes, snapshot.historyDegraded)
         val expires = OffsetDateTime.now().plusMinutes(ttl).format(Database.ISO_OFFSET)
@@ -167,7 +236,7 @@ class PriorityService(
 
     suspend fun preview(seriesId: Long, overrides: PriorityThresholds): PriorityPreview? {
         val snap = try { buildSnapshot(seriesId) } catch (_: Exception) { null } ?: return null
-        val result = computePriority(snap, overrides)
+        val result = computePriority(snap, overrides, Instant.now(), newArrivalSource.current())
         return PriorityPreview(snapshot = snap, result = result, thresholds = overrides)
     }
 
@@ -178,6 +247,18 @@ class PriorityService(
         val title = series["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val tvdbId = series["tvdbId"]?.jsonPrimitive?.longOrNull ?: 0L
         val now = Instant.now()
+
+        // Tag labels. Sonarr puts only ids on the series, so the labels
+        // need a second call -- skipped entirely when the boost is
+        // disabled, and TTL-memoised when it isn't. See [resolveTagMap].
+        val (tagMap, tagsDegraded) = resolveTagMap(seriesId)
+        val seriesTagIds: List<Long> = (series["tags"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.longOrNull }
+            ?: emptyList()
+
+        val addedAt: Instant? = series["added"]?.jsonPrimitive?.contentOrNull?.let {
+            try { OffsetDateTime.parse(it).toInstant() } catch (_: Exception) { null }
+        }
 
         // Monitored-season set — Sonarr's series.seasons[] has
         // {seasonNumber, monitored}. Episodes whose season is unmonitored
@@ -278,6 +359,10 @@ class PriorityService(
             previousEpisodeReleaseDate = previousEpisodeReleaseDate,
             monitoredMissingEpisodes = missing.size,
             historyDegraded = historyOutcome.degraded,
+            addedAt = addedAt,
+            tagLabels = resolveTagLabels(seriesTagIds, tagMap),
+            earliestSeasonComplete = earliestMonitoredSeasonComplete(episodes, monitoredSeasons),
+            tagsDegraded = tagsDegraded,
         )
     }
 

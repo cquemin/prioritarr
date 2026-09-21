@@ -140,6 +140,15 @@ CREATE TABLE IF NOT EXISTS app_p5_ratchet_overrides (
     updated_at TEXT NOT NULL
 );
 
+-- Single-row JSON blob of NewArrivalConfig overrides. Mirrors the
+-- p5-ratchet-overrides pattern: edits via /api/v2/settings/new-arrival
+-- take effect on the next priority refresh (no restart).
+CREATE TABLE IF NOT EXISTS app_new_arrival_overrides (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Single-row JSON blob of operator-editable Settings overrides
 -- (upstream service URLs/creds, dryRun, logLevel, uiOrigin). Applied
 -- at startup on top of the env-loaded baseline. Edits persist but
@@ -510,6 +519,21 @@ SELECT payload FROM app_p5_ratchet_overrides WHERE id = 1;
 
 deleteP5RatchetOverride:
 DELETE FROM app_p5_ratchet_overrides WHERE id = 1;
+
+-- ------------------------------------------------------------------
+-- app_new_arrival_overrides
+-- ------------------------------------------------------------------
+
+upsertNewArrivalOverride:
+INSERT INTO app_new_arrival_overrides (id, payload, updated_at)
+VALUES (1, ?, ?)
+ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at;
+
+selectNewArrivalOverride:
+SELECT payload FROM app_new_arrival_overrides WHERE id = 1;
+
+deleteNewArrivalOverride:
+DELETE FROM app_new_arrival_overrides WHERE id = 1;
 
 -- ------------------------------------------------------------------
 -- app_settings_overrides
