@@ -201,6 +201,14 @@ internal fun isNewArrival(
     // import from a human add, and boost is the default.
     if (snap.tagsDegraded) return false
     if (snap.earliestSeasonComplete) return false
+    // Spec eligibility rule 4: "there is at least one missing monitored
+    // episode". buildSnapshot only counts episodes that have already
+    // aired, so a series added before its first episode airs has
+    // aired=0 AND missing=0 and would otherwise slip past Gate 0's
+    // `aired > 0` condition and land on P1 with an empty missing set.
+    // P5 "nothing to download" is the right band until there's
+    // something to actually grab.
+    if (snap.monitoredMissingEpisodes == 0) return false
 
     val added = snap.addedAt ?: return false
 
@@ -213,9 +221,17 @@ internal fun isNewArrival(
     }
     if (added.isBefore(activatedInstant)) return false
 
-    val forced = na.forceTag.isNotEmpty() && na.forceTag in snap.tagLabels
+    // snap.tagLabels is already lowercased by resolveTagLabels; lowercase
+    // the operator-configured tags here too so a differently-cased
+    // setting (e.g. "Prioritarr:Bulk") still matches. Case-insensitive
+    // on both sides, matching SonarrClient.getOrCreateTag's own
+    // ignoreCase comparison -- Sonarr's tag case is not reliable.
+    val forceTag = na.forceTag.lowercase()
+    val suppressTag = na.suppressTag.lowercase()
+
+    val forced = forceTag.isNotEmpty() && forceTag in snap.tagLabels
     if (forced) return true
 
-    if (na.suppressTag.isNotEmpty() && na.suppressTag in snap.tagLabels) return false
+    if (suppressTag.isNotEmpty() && suppressTag in snap.tagLabels) return false
     return daysBetween(added, now) <= na.maxAgeDays
 }

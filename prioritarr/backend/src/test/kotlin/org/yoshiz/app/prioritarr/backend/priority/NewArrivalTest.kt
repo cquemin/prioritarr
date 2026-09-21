@@ -75,6 +75,15 @@ class NewArrivalTest {
         assertEquals(emptySet(), resolveTagLabels(emptyList(), mapOf(1L to "x")))
     }
 
+    @Test fun tag_labels_are_lowercased_so_downstream_matching_is_case_insensitive() {
+        // Sonarr preserves whatever case a tag was created with (hand-typed
+        // via the Sonarr UI, or autocreated). isNewArrival's own
+        // case-folding only covers the *configured* tag, so this side of
+        // the match must be normalised here -- Important 2.
+        val map = mapOf(1L to "Prioritarr:Bulk", 2L to "SEERR")
+        assertEquals(setOf("prioritarr:bulk", "seerr"), resolveTagLabels(listOf(1L, 2L), map))
+    }
+
     @Test fun snapshot_defaults_keep_existing_construction_sites_working() {
         val s = SeriesSnapshot(
             seriesId = 1,

@@ -51,8 +51,22 @@ class BuildSnapshotTagsDegradedTest {
         override fun reset() {}
     }
 
+    /**
+     * enabled=true: buildSnapshot now only fetches the tag map at all
+     * when the boost is enabled (Important 1), so these tests -- which
+     * exist specifically to pin the tag-fetch fail-closed contract --
+     * must enable the feature or the fetch (and therefore the whole
+     * behaviour under test) would never happen. [DisabledNewArrival]
+     * below covers the disabled-skips-the-fetch path instead.
+     */
     private class FixedNewArrival : NewArrivalSource {
-        override fun current(): NewArrivalConfig = NewArrivalConfig()
+        override fun current(): NewArrivalConfig = NewArrivalConfig(enabled = true)
+        override fun save(next: NewArrivalConfig) {}
+        override fun reset() {}
+    }
+
+    private class DisabledNewArrival : NewArrivalSource {
+        override fun current(): NewArrivalConfig = NewArrivalConfig(enabled = false)
         override fun save(next: NewArrivalConfig) {}
         override fun reset() {}
     }
@@ -95,13 +109,13 @@ class BuildSnapshotTagsDegradedTest {
         return SonarrClient("http://sonarr", "key", http)
     }
 
-    private fun serviceOver(sonarr: SonarrClient) = PriorityService(
+    private fun serviceOver(sonarr: SonarrClient, newArrivalSource: NewArrivalSource = FixedNewArrival()) = PriorityService(
         sonarr = sonarr,
         watchProviders = listOf(EmptyProvider("tautulli")),
         db = Database(tempDb.absolutePath),
         thresholdsSource = FixedThresholds(),
         cacheTtlMinutes = 60,
-        newArrivalSource = FixedNewArrival(),
+        newArrivalSource = newArrivalSource,
     )
 
     @Test fun a_thrown_tag_fetch_marks_the_snapshot_degraded_with_no_labels() = runTest {
@@ -112,6 +126,12 @@ class BuildSnapshotTagsDegradedTest {
         assertNotNull(snapshot)
         assertTrue(snapshot.tagsDegraded, "tagsDegraded must be true when the tag fetch throws")
         assertEquals(emptySet(), snapshot.tagLabels)
+        // The fixture's one episode is monitored but has no file, so
+        // earliestMonitoredSeasonComplete's wiring in buildSnapshot must
+        // resolve to false. Pins the season-set argument it's called
+        // with -- a wrong season set would still pass this test suite
+        // without this assertion.
+        assertFalse(snapshot.earliestSeasonComplete)
     }
 
     @Test fun a_healthy_tag_fetch_resolves_labels_and_leaves_the_snapshot_undegraded() = runTest {
@@ -122,5 +142,23 @@ class BuildSnapshotTagsDegradedTest {
         assertNotNull(snapshot)
         assertFalse(snapshot.tagsDegraded)
         assertEquals(setOf("prioritarr:bulk", "seerr"), snapshot.tagLabels)
+    }
+
+    /**
+     * Important 1: a disabled boost must not pay for the `/api/v3/tag`
+     * round trip at all, and must never look "degraded" -- a feature
+     * that is simply off is not in a failure state. Uses a Sonarr mock
+     * whose `/tag` handler always throws, so if buildSnapshot fetched
+     * tags anyway this test would fail via a thrown/degraded result
+     * instead of silently passing.
+     */
+    @Test fun a_disabled_boost_never_calls_the_tag_endpoint_and_is_never_degraded() = runTest {
+        val service = serviceOver(sonarrOverMock(tagsFail = true), newArrivalSource = DisabledNewArrival())
+
+        val snapshot = service.buildSnapshot(1)
+
+        assertNotNull(snapshot)
+        assertFalse(snapshot.tagsDegraded, "a disabled feature must never report degraded")
+        assertEquals(emptySet(), snapshot.tagLabels)
     }
 }

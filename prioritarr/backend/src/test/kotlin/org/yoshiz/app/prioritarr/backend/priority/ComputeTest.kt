@@ -341,6 +341,33 @@ class ComputeTest {
         assertEquals(1, computePriority(naSnap(tags = tags), t, now, na).priority)
     }
 
+    // ---------- Case-insensitive tag matching (Important 2) ----------
+    //
+    // snap.tagLabels normally arrives already lowercased via
+    // resolveTagLabels; these tests feed differently-cased values
+    // directly to isNewArrival's own comparisons so they don't depend
+    // on that upstream normalisation and instead pin isNewArrival's own
+    // case-folding of the *configured* tag.
+
+    @Test fun suppress_tag_matches_even_when_the_operator_configured_it_with_different_case() {
+        // Operator typed "Prioritarr:Bulk" in the settings card; Sonarr's
+        // label reaches here already-lowercased by resolveTagLabels.
+        // Without folding the configured value too, this would silently
+        // fail to suppress -- exactly the bulk-stampede protection this
+        // tag exists for.
+        val cfg = na.copy(suppressTag = "Prioritarr:Bulk")
+        assertEquals(5, computePriority(naSnap(tags = setOf("prioritarr:bulk")), t, now, cfg).priority)
+    }
+
+    @Test fun force_tag_beats_the_age_window_even_with_mismatched_case() {
+        // Operator configured "Prioritarr:Boost" (mixed case); the tag
+        // must still force the boost in and beat maxAgeDays, proving
+        // the force-tag match itself (not just that suppression works).
+        val cfg = NewArrivalConfig(enabled = true, activatedAt = activated, maxAgeDays = 2, forceTag = "Prioritarr:Boost")
+        val s = naSnap(addedDaysAgo = 10, tags = setOf("prioritarr:boost"))
+        assertEquals(1, computePriority(s, t, now, cfg).priority)
+    }
+
     @Test fun force_tag_beats_the_age_window() {
         // added INSIDE the activation window but OUTSIDE maxAgeDays, so
         // this isolates rule 2. (A 400-day-old add would also trip the
@@ -384,6 +411,36 @@ class ComputeTest {
         val r = computePriority(naSnap(missing = 0), t, now, na)
         assertEquals(5, r.priority)
         assertEquals("P5 Nothing to download", r.label)
+    }
+
+    @Test fun unaired_series_is_not_a_new_arrival_even_though_missing_is_zero() {
+        // Minor 4: buildSnapshot only counts episodes that have already
+        // aired, so a series added before its first episode airs has
+        // aired=0 AND missing=0. Gate 0 (the "nothing to download" P5
+        // short-circuit) requires aired > 0, so without the
+        // monitoredMissingEpisodes > 0 guard in isNewArrival this used
+        // to fall through Gate 0 and land on P1 "New arrival" with an
+        // empty missing set -- a literal violation of spec eligibility
+        // rule 4 ("there is at least one missing monitored episode").
+        val s = SeriesSnapshot(
+            seriesId = 1,
+            title = "Unaired Show",
+            tvdbId = 999,
+            monitoredSeasons = 1,
+            monitoredEpisodesAired = 0,
+            monitoredEpisodesWatched = 0,
+            lastWatchedAt = null,
+            episodeReleaseDate = null,
+            previousEpisodeReleaseDate = null,
+            monitoredMissingEpisodes = 0,
+            addedAt = now.minus(Duration.ofDays(3)),
+            tagLabels = emptySet(),
+            earliestSeasonComplete = false,
+            tagsDegraded = false,
+        )
+        val r = computePriority(s, t, now, na)
+        assertNotEquals(1, r.priority, "an unaired series must not be boosted to P1")
+        assertEquals(5, r.priority)
     }
 
     @Test fun new_arrival_reason_is_pure_key_value() {

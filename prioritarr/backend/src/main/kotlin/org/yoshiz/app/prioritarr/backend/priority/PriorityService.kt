@@ -15,6 +15,7 @@ import org.yoshiz.app.prioritarr.backend.clients.SonarrClient
 import org.yoshiz.app.prioritarr.backend.config.PriorityThresholds
 import org.yoshiz.app.prioritarr.backend.database.Database
 import org.yoshiz.app.prioritarr.backend.enforcement.NewArrivalSource
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -39,6 +40,67 @@ class PriorityService(
     private val newArrivalSource: NewArrivalSource,
 ) {
     private val logger = LoggerFactory.getLogger(PriorityService::class.java)
+
+    /**
+     * TTL-memoised copy of Sonarr's tag map (id -> label), used only by
+     * the new-arrival boost's tag matching. The map is small and
+     * changes rarely -- see Spec "Data flow" -- so it is fetched at
+     * most once per [cacheTtlMinutes] window rather than once per
+     * series. A failed fetch is memoised too, for the shorter
+     * [DEGRADED_PRIORITY_CACHE_TTL_MINUTES] window, so a sustained
+     * Sonarr tag-endpoint outage logs one WARN per window instead of
+     * one per series evaluated in that window.
+     *
+     * [Volatile] rather than a mutex: this is a best-effort memoisation
+     * of a cheap, idempotent read, so a benign race between two
+     * concurrent snapshot builds (both miss the cache and both refetch)
+     * is acceptable -- same tradeoff [org.yoshiz.app.prioritarr.backend.clients.TraktClient]
+     * makes for its own hot-swappable state.
+     */
+    private data class TagCacheEntry(val tags: Map<Long, String>, val degraded: Boolean, val expiresAt: Instant)
+
+    @Volatile
+    private var tagCache: TagCacheEntry? = null
+
+    /**
+     * Resolve the Sonarr tag map, but only when the new-arrival boost
+     * is enabled -- a disabled feature must not pay for a Sonarr round
+     * trip it never uses, and must not report [SeriesSnapshot.tagsDegraded]
+     * (a disabled feature is never "degraded", it's just off).
+     */
+    private suspend fun resolveTagMap(seriesId: Long): Pair<Map<Long, String>, Boolean> {
+        if (!newArrivalSource.current().enabled) return emptyMap<Long, String>() to false
+
+        val now = Instant.now()
+        tagCache?.let { cached -> if (now < cached.expiresAt) return cached.tags to cached.degraded }
+
+        return try {
+            val fresh = sonarr.listTags().associate { el ->
+                val o = el.jsonObject
+                // Sonarr tag ids are always non-negative, so -1L can never
+                // collide with a real id or with a series' seriesTagIds --
+                // it's a safe sentinel key for a malformed entry rather
+                // than one worth dropping from the map entirely.
+                (o["id"]?.jsonPrimitive?.longOrNull ?: -1L) to
+                    (o["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            }
+            tagCache = TagCacheEntry(fresh, degraded = false, expiresAt = now.plus(Duration.ofMinutes(cacheTtlMinutes)))
+            fresh to false
+        } catch (e: Exception) {
+            // Fail CLOSED: because the new-arrival boost is default-on, an
+            // unreadable tag map could otherwise promote a whole bulk
+            // import, so the snapshot is marked degraded and the cascade
+            // skips the boost. Memoised (briefly) so a sustained outage
+            // doesn't re-log and re-fail this same call for every series.
+            logger.warn("tag fetch failed for series {}: {}", seriesId, e.message)
+            tagCache = TagCacheEntry(
+                emptyMap(),
+                degraded = true,
+                expiresAt = now.plus(Duration.ofMinutes(DEGRADED_PRIORITY_CACHE_TTL_MINUTES)),
+            )
+            emptyMap<Long, String>() to true
+        }
+    }
 
     suspend fun priorityForSeries(seriesId: Long): PriorityResult {
         db.getPriorityCache(seriesId)?.let { row ->
@@ -187,26 +249,9 @@ class PriorityService(
         val now = Instant.now()
 
         // Tag labels. Sonarr puts only ids on the series, so the labels
-        // need a second call. Fail CLOSED: because the new-arrival boost
-        // is default-on, an unreadable tag map could otherwise promote a
-        // whole bulk import, so we mark the snapshot degraded and the
-        // cascade skips the boost.
-        var tagsDegraded = false
-        val tagMap: Map<Long, String> = try {
-            sonarr.listTags().associate { el ->
-                val o = el.jsonObject
-                // Sonarr tag ids are always non-negative, so -1L can never
-                // collide with a real id or with a series' seriesTagIds --
-                // it's a safe sentinel key for a malformed entry rather
-                // than one worth dropping from the map entirely.
-                (o["id"]?.jsonPrimitive?.longOrNull ?: -1L) to
-                    (o["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        } catch (e: Exception) {
-            logger.warn("tag fetch failed for series {}: {}", seriesId, e.message)
-            tagsDegraded = true
-            emptyMap()
-        }
+        // need a second call -- skipped entirely when the boost is
+        // disabled, and TTL-memoised when it isn't. See [resolveTagMap].
+        val (tagMap, tagsDegraded) = resolveTagMap(seriesId)
         val seriesTagIds: List<Long> = (series["tags"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.longOrNull }
             ?: emptyList()

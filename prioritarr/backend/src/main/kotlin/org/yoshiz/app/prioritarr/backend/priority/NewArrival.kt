@@ -43,8 +43,16 @@ fun earliestMonitoredSeasonComplete(
  * Map Sonarr tag ids on a series to their labels. Ids with no entry in
  * [tagMap] are dropped — a tag that vanished between the series fetch
  * and the tag fetch simply doesn't match any rule.
+ *
+ * Labels are lowercased here so every downstream comparison (force/
+ * suppress tag matching in [isNewArrival]) is case-insensitive by
+ * construction — matching [SonarrClient.getOrCreateTag]'s existing
+ * `equals(label, ignoreCase = true)` behaviour. Sonarr's own tag case
+ * is unreliable (autocreated tags, hand-typed ones, etc.), so an
+ * operator who types the configured tag with different casing must
+ * still match.
  */
 fun resolveTagLabels(
     seriesTagIds: List<Long>,
     tagMap: Map<Long, String>,
-): Set<String> = seriesTagIds.mapNotNull { tagMap[it] }.toSet()
+): Set<String> = seriesTagIds.mapNotNull { tagMap[it] }.map { it.lowercase() }.toSet()
