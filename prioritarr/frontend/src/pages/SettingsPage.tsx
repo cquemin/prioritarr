@@ -2635,11 +2635,11 @@ function NewArrivalPanel() {
           onChange={(v) => setDraft({ ...draft, maxAgeDays: v })} />
         <TextField label="Suppress tag"
           hint="Series tagged with this are excluded from the boost, even if newly added — the bulk-import opt-out."
-          value={draft.suppressTag}
+          value={draft.suppressTag} placeholder="prioritarr:bulk"
           onChange={(v) => setDraft({ ...draft, suppressTag: v })} />
         <TextField label="Force tag"
           hint="Overrides the window and the suppress tag — but never the activation window."
-          value={draft.forceTag}
+          value={draft.forceTag} placeholder="prioritarr:boost"
           onChange={(v) => setDraft({ ...draft, forceTag: v })} />
         <div className="flex flex-col text-xs space-y-1">
           <span className="opacity-80">Activation window</span>
@@ -2655,7 +2655,11 @@ function NewArrivalPanel() {
             size="sm"
             className="self-start"
             loading={save.isPending}
-            onClick={() => save.mutate({ ...draft, activatedAt: new Date().toISOString() })}
+            onClick={async () => {
+              const next = { ...draft, activatedAt: new Date().toISOString() }
+              setDraft(next)
+              await save.mutateAsync(next)
+            }}
           >
             Reset activation window
           </ActionButton>
@@ -2680,15 +2684,15 @@ function NumberField({ label, hint, value, min, max, step, onChange }: {
   )
 }
 
-function TextField({ label, hint, value, onChange }: {
-  label: string; hint: string; value: string; onChange: (v: string) => void
+function TextField({ label, hint, value, onChange, placeholder = 'HH:MM' }: {
+  label: string; hint: string; value: string; onChange: (v: string) => void; placeholder?: string
 }) {
   return (
     <label className="flex flex-col text-xs space-y-1">
       <span className="opacity-80">{label}</span>
       <input type="text" value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="HH:MM"
+        placeholder={placeholder}
         className="bg-surface-0 border border-surface-3 rounded px-2 py-1 font-mono text-sm" />
       <span className="opacity-50">{hint}</span>
     </label>
