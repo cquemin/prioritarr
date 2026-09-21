@@ -869,15 +869,31 @@ function PriorityReason({ reason, loading }: { reason: string | null; loading: b
     return eq < 0 ? [s, ''] : [s.slice(0, eq).trim(), s.slice(eq + 1).trim()]
   }) as Array<[string, string]>
 
-  function dayText(v: string): string {
-    if (v === 'never' || v === 'neverd' || v === '—') return 'never'
-    const n = Number(v.replace(/d$/, ''))
-    if (!Number.isFinite(n)) return v
+  function formatDaysAgo(n: number): string {
     if (n === 0) return 'today'
     if (n === 1) return 'yesterday'
     if (n < 7) return `${n} days ago`
     if (n < 30) return `${n} days ago (~${Math.round(n / 7)} weeks)`
     return `${n} days ago (~${Math.round(n / 30)} months)`
+  }
+
+  function dayText(v: string): string {
+    if (v === 'never' || v === 'neverd' || v === '—') return 'never'
+    const n = Number(v.replace(/d$/, ''))
+    if (!Number.isFinite(n)) return v
+    return formatDaysAgo(n)
+  }
+
+  // `added` is the one reason field that isn't already a compact "Nd"
+  // day count — the backend emits it as a raw ISO-8601 instant (e.g.
+  // "2026-04-15T12:00:00Z") because that's what's stored on the
+  // series snapshot. Convert it here so it reads the same as its
+  // siblings (last_watch, release) instead of leaking a raw timestamp.
+  function addedText(v: string): string {
+    const t = Date.parse(v)
+    if (Number.isNaN(t)) return v
+    const n = Math.max(0, Math.floor((Date.now() - t) / 86_400_000))
+    return formatDaysAgo(n)
   }
 
   function statusText(v: string): string {
@@ -898,6 +914,7 @@ function PriorityReason({ reason, loading }: { reason: string | null; loading: b
       case 'seasons':    return ['Monitored seasons', v]
       case 'last_watch': return ['Last watched', dayText(v)]
       case 'release':    return ['Latest episode released', dayText(v)]
+      case 'added':      return ['Added to Sonarr', addedText(v)]
       case 'hiatus':     return ['On hiatus', v === 'true' ? 'yes' : 'no']
       case 'status':     return ['Status', statusText(v)]
       default:           return [k.replace(/_/g, ' '), v]
