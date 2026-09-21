@@ -436,6 +436,42 @@ export function useResetP5Ratchet() {
   })
 }
 
+// New-arrival boost — lifts a freshly added series to P1 until its first
+// season is on disk. Live-editable; takes effect on the next priority
+// refresh (no restart).
+export interface NewArrivalSettings {
+  enabled: boolean
+  maxAgeDays: number
+  suppressTag: string
+  forceTag: string
+  activatedAt: string | null
+}
+
+export function useNewArrival() {
+  return useQuery({
+    queryKey: ['new-arrival'],
+    queryFn: () => rawFetch<NewArrivalSettings>('/api/v2/settings/new-arrival'),
+    refetchInterval: 10_000,
+  })
+}
+export function useSaveNewArrival() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (next: NewArrivalSettings) =>
+      rawFetch<void>('/api/v2/settings/new-arrival', {
+        method: 'PUT', body: JSON.stringify(next),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['new-arrival'] }),
+  })
+}
+export function useResetNewArrival() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => rawFetch<void>('/api/v2/settings/new-arrival', { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['new-arrival'] }),
+  })
+}
+
 // Per-series P5 ratchet state — drives the drawer tile for P5 series.
 export interface P5RatchetSeasonInfo {
   seasonNumber: number
