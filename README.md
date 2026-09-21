@@ -30,7 +30,7 @@ flowchart TD
     Snap --> G0{p5 when nothing<br/>to download?<br/>AND missing == 0?}
     G0 -->|yes| P5A([**P5** Nothing to download])
 
-    G0 -->|no| GNA{new arrival?<br/>enabled AND added > activatedAt<br/>AND within maxAgeDays<br/>AND season 1 incomplete<br/>AND not suppressed}
+    G0 -->|no| GNA{new arrival?<br/>enabled AND added >= activatedAt<br/>AND within maxAgeDays<br/>AND missing > 0<br/>AND season 1 incomplete<br/>AND not suppressed}
     GNA -->|yes| PNA([**P1** New arrival])
 
     GNA -->|no| G1{watchPct ≥ p1 OR<br/>unwatched ≤ p3 max<br/>AND watched > 0<br/>AND lastWatch ≤ p1 days<br/>AND release ≤ p1 days<br/>or in hiatus window}
@@ -415,18 +415,26 @@ series is boosted unless a bulk-import script opts it out with the
 in, overriding the age window and the suppress tag — but never the
 activation gate.
 
-Eligible only when `added` (Sonarr's `series.added`) is after `activatedAt`
-and within `maxAgeDays`, the series isn't suppressed, and something is still
-missing. It's released back into the normal cascade once every monitored
-episode of the earliest monitored non-special season is on disk. If the
-Sonarr tag map can't be fetched, the boost is skipped entirely for that pass
-— fail closed, since an unreadable tag map must not be read as "no suppress
-tag present".
+Eligible only when `added` (Sonarr's `series.added`) is on or after
+`activatedAt` and within `maxAgeDays`, the series isn't suppressed, and
+something is still missing. It's released back into the normal cascade once
+every monitored episode of the earliest monitored non-special season is on
+disk. If the Sonarr tag map can't be fetched, the boost is skipped entirely
+for that pass — fail closed, since an unreadable tag map must not be read as
+"no suppress tag present".
 
 `activatedAt` is stamped automatically the first time the feature is
 enabled, so a library full of pre-existing series is never promoted at
 once. It's owned by the DB-backed override and is deliberately **not** a
 YAML key.
+
+`PUT /settings/new-arrival` validates that a caller-supplied `activatedAt` is
+a well-formed ISO-8601 offset timestamp, but not its *value*. Posting an
+old-enough timestamp (e.g. `2000-01-01T00:00:00Z`) re-opens the entire
+existing library to the boost in one call — this is a known, deliberate
+escape hatch (the UI's own "reset activation window" action only ever sends
+`now`), not a bug, and not something the API restricts. Anyone with API
+access to this endpoint can move the gate; treat that access accordingly.
 
 Editable live on its own card under Settings, like the other feature
 toggles; seedable via YAML at `$PRIORITARR_CONFIG_PATH`:
