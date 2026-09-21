@@ -30,7 +30,10 @@ flowchart TD
     Snap --> G0{p5 when nothing<br/>to download?<br/>AND missing == 0?}
     G0 -->|yes| P5A([**P5** Nothing to download])
 
-    G0 -->|no| G1{watchPct ≥ p1 OR<br/>unwatched ≤ p3 max<br/>AND watched > 0<br/>AND lastWatch ≤ p1 days<br/>AND release ≤ p1 days<br/>or in hiatus window}
+    G0 -->|no| GNA{new arrival?<br/>enabled AND added > activatedAt<br/>AND within maxAgeDays<br/>AND season 1 incomplete<br/>AND not suppressed}
+    GNA -->|yes| PNA([**P1** New arrival])
+
+    GNA -->|no| G1{watchPct ≥ p1 OR<br/>unwatched ≤ p3 max<br/>AND watched > 0<br/>AND lastWatch ≤ p1 days<br/>AND release ≤ p1 days<br/>or in hiatus window}
     G1 -->|yes| P1([**P1** Live-following])
 
     G1 -->|no| G2{watchPct ≥ p2 OR<br/>unwatched ≤ p3 max<br/>AND p1 days < lastWatch<br/>≤ p2 days}
@@ -52,7 +55,7 @@ flowchart TD
     classDef p3 fill:#10b981,color:white
     classDef p4 fill:#3b82f6,color:white
     classDef p5 fill:#6b7280,color:white
-    class P1 p1
+    class P1,PNA p1
     class P2 p2
     class P3A,P3B p3
     class P4 p4
@@ -61,7 +64,7 @@ flowchart TD
 
 **Engagement gates are OR-combined** on `watchPct` and absolute `unwatched` count so neither short shows (a few unwatched = low pct) nor long shows (a few unwatched = high pct) get stuck in the wrong band.
 
-**Operational gates** wrap the engagement rules so the priority reflects what prioritarr can *do*, not just how engaged the user is: if every aired episode has a file on disk, there's nothing to grab regardless of engagement (→ P5). If the user was dormant but a new episode just landed, the show gets rescued from P5 to P3.
+**Operational gates** wrap the engagement rules so the priority reflects what prioritarr can *do*, not just how engaged the user is: if every aired episode has a file on disk, there's nothing to grab regardless of engagement (→ P5). If the user was dormant but a new episode just landed, the show gets rescued from P5 to P3. A series a human just added has `watched=0` and everything missing, so it would otherwise match no engagement gate and fall to the P5 catch-all — the **new-arrival boost** (off by default) intercepts it before engagement is even evaluated and lifts it to P1 until its first season is on disk; see [New-arrival boost](#new-arrival-boost).
 
 **Every threshold is editable live** in Settings → Priority thresholds, with a sandbox that recomputes priority for up to 3 series against your draft values before you save.
 
@@ -318,6 +321,7 @@ Optional: `API_KEY` (locks `/api/v2/*`), `CONFIG_PATH` (YAML seed), `PLEX_URL` +
 - **Sub-extract** — `SUB_EXTRACT_ENABLED`, `SUB_EXTRACT_PATHS`, `SUB_EXTRACT_LANGS`, `SUB_EXTRACT_MAX_PER_RUN`.
 - **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2).
 - **Search control** — `CANCEL_BACKFILL_FOR_PRIORITY` (default true).
+- **New-arrival boost** — `NEW_ARRIVAL_BOOST_ENABLED` (default false). The rest of its knobs are YAML/UI-only — see [New-arrival boost](#new-arrival-boost).
 
 Cadences and per-job knobs are not env vars — set them in the YAML seed ([Job intervals](#job-intervals)) or on the job's card.
 
@@ -394,6 +398,56 @@ intervals:
   sub_ladder_max_per_sweep: 5               # episode budget per ladder sweep
   sub_ladder_max_series_per_sweep: 10       # series scanned per ladder sweep
 ```
+
+### New-arrival boost
+
+Lifts a freshly-added series to **P1** until its first season is on disk. A
+series added from Seerr, the Plex watchlist or the Sonarr UI has `watched=0`
+and everything missing, so it matches no engagement gate and would otherwise
+fall to the P5 catch-all — swept last, and paused whenever a P1 is in
+flight. See the [decision graph](#priority-decision-graph) for exactly where
+this sits in the cascade.
+
+**Boost is the default.** Sonarr has no "added by" field and its own Add
+Series dialog cannot stamp a tag, so the polarity is inverted: a newly added
+series is boosted unless a bulk-import script opts it out with the
+`prioritarr:bulk` Sonarr tag. The `prioritarr:boost` tag forces a series back
+in, overriding the age window and the suppress tag — but never the
+activation gate.
+
+Eligible only when `added` (Sonarr's `series.added`) is after `activatedAt`
+and within `maxAgeDays`, the series isn't suppressed, and something is still
+missing. It's released back into the normal cascade once every monitored
+episode of the earliest monitored non-special season is on disk. If the
+Sonarr tag map can't be fetched, the boost is skipped entirely for that pass
+— fail closed, since an unreadable tag map must not be read as "no suppress
+tag present".
+
+`activatedAt` is stamped automatically the first time the feature is
+enabled, so a library full of pre-existing series is never promoted at
+once. It's owned by the DB-backed override and is deliberately **not** a
+YAML key.
+
+Editable live on its own card under Settings, like the other feature
+toggles; seedable via YAML at `$PRIORITARR_CONFIG_PATH`:
+
+```yaml
+new_arrival:
+  enabled: false                 # also settable via PRIORITARR_NEW_ARRIVAL_BOOST_ENABLED
+  max_age_days: 60               # eligibility window on `added`, and the hold-forever backstop
+  suppress_tag: prioritarr:bulk  # Sonarr tag that opts a series out of the boost
+  force_tag: prioritarr:boost    # Sonarr tag that forces a series in (never overrides the activation gate)
+  # activatedAt is not a YAML key -- it is stamped by the DB-backed
+  # override the first time `enabled` flips false -> true.
+```
+
+| Knob | Env / YAML key | Default | Meaning |
+|------|-----------------|---------|---------|
+| `enabled` | `PRIORITARR_NEW_ARRIVAL_BOOST_ENABLED` / `new_arrival.enabled` | `false` | Master toggle. Ships off, like every other prioritarr feature. |
+| `maxAgeDays` | `new_arrival.max_age_days` | `60` | Eligibility window on `added`, and the hold-forever backstop. |
+| `suppressTag` | `new_arrival.suppress_tag` | `prioritarr:bulk` | Sonarr tag that opts a series out of the boost. |
+| `forceTag` | `new_arrival.force_tag` | `prioritarr:boost` | Sonarr tag that forces a series in, overriding the age window and suppression — never the activation gate. |
+| `activatedAt` | *(DB-only, stamped on first enable)* | `null` | Series added before this timestamp are never boosted. Not settable via YAML. |
 
 ---
 
