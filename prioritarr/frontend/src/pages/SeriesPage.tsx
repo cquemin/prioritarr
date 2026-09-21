@@ -36,7 +36,7 @@ import {
   type SearchHit,
 } from '../hooks/queries'
 import { navigate, useRoute } from '../hooks/useHashRoute'
-import { PRIORITY_CLASS, PRIORITY_LABELS } from '../lib/priority'
+import { isNewArrivalReason, PRIORITY_CLASS, PRIORITY_LABELS, priorityLabel } from '../lib/priority'
 
 interface SeriesRow {
   id: number
@@ -120,12 +120,23 @@ export function SeriesPage() {
       cell: ({ row }) => {
         const p = row.original.priority
         if (!p) return <span className="opacity-40">—</span>
-        const tip = row.original.reason
-          ? `${PRIORITY_LABELS[p]} — ${row.original.reason}`
-          : PRIORITY_LABELS[p]
+        const reason = row.original.reason
+        const label = priorityLabel(p, reason)
+        const boosted = isNewArrivalReason(reason)
+        const tip = reason ? `${label} — ${reason}` : label
         return (
-          <span className={`px-2 py-0.5 rounded text-xs border ${PRIORITY_CLASS[p]}`} title={tip}>
-            P{p}
+          <span className="inline-flex items-center gap-1">
+            <span className={`px-2 py-0.5 rounded text-xs border ${PRIORITY_CLASS[p]}`} title={tip}>
+              P{p}
+            </span>
+            {boosted && (
+              <span
+                className="px-1.5 py-0.5 rounded text-[10px] leading-none bg-amber-700/40 text-amber-300"
+                title={tip}
+              >
+                New arrival
+              </span>
+            )}
           </span>
         )
       },
@@ -401,6 +412,11 @@ function SeriesDetailDrawer({
   const downloads: DownloadDto[] = (d?.downloads as DownloadDto[]) ?? []
   const summary = d?.summary as (SeriesRow | undefined)
   const sonarrUrl = links?.sonarr ?? undefined
+  // Prefer the list row's reason (already loaded) and fall back to the
+  // detail fetch once it lands -- same precedence "Why this priority"
+  // already used below, hoisted so the priority badge above it can use
+  // the same value to detect a boosted series (Important 3).
+  const effectiveReason: string | null = row.reason ?? d?.priority?.reason ?? null
 
   const action = useDownloadAction()
   const untrack = useUntrackDownload()
@@ -511,8 +527,15 @@ function SeriesDetailDrawer({
 
       <DetailField label="Priority">
         {row.priority ? (
-          <span className={`px-2 py-0.5 rounded text-xs border ${PRIORITY_CLASS[row.priority]}`}>
-            {PRIORITY_LABELS[row.priority]}
+          <span className="inline-flex items-center gap-1.5">
+            <span className={`px-2 py-0.5 rounded text-xs border ${PRIORITY_CLASS[row.priority]}`}>
+              {priorityLabel(row.priority, effectiveReason)}
+            </span>
+            {isNewArrivalReason(effectiveReason) && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] leading-none bg-amber-700/40 text-amber-300">
+                New arrival
+              </span>
+            )}
           </span>
         ) : (
           <span className="opacity-60">not computed yet</span>
@@ -520,7 +543,7 @@ function SeriesDetailDrawer({
       </DetailField>
 
       <DetailField label="Why this priority">
-        <PriorityReason reason={row.reason ?? d?.priority?.reason ?? null} loading={detail.isLoading} />
+        <PriorityReason reason={effectiveReason} loading={detail.isLoading} />
       </DetailField>
 
       <DetailField label="Watched on">

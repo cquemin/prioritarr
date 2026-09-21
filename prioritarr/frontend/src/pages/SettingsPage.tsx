@@ -52,7 +52,7 @@ import {
   type PriorityPreviewEntry,
   type PriorityThresholds,
 } from '../hooks/queries'
-import { PRIORITY_CLASS, PRIORITY_LABELS } from '../lib/priority'
+import { PRIORITY_CLASS, PRIORITY_LABELS, priorityLabel } from '../lib/priority'
 import { useAuth } from '../hooks/useAuth'
 import { SyncDirectionSelect } from '../components/SyncDirectionSelect'
 
@@ -1653,14 +1653,19 @@ function SandboxCard({ entry, loading = false }: { entry: PriorityPreviewEntry; 
         <span className="ml-auto flex items-center gap-2">
           {prev && (
             <>
+              {/* `previous.label` is always the coarse "P{n}" the
+                  priority-cache read-path emits (the cache table has no
+                  label column -- see Important 3), so derive the
+                  richer wording the same way the series list does:
+                  from the reason string's season1_complete= marker. */}
               <span className={`px-2 py-0.5 text-xs rounded border ${PRIORITY_CLASS[prev.priority]}`}>
-                {PRIORITY_LABELS[prev.priority] ?? `P${prev.priority}`}
+                {priorityLabel(prev.priority, prev.reason)}
               </span>
               <span className="opacity-50">→</span>
             </>
           )}
           <span className={`px-2 py-0.5 text-xs rounded border ${PRIORITY_CLASS[next.priority]} ${changed ? 'ring-2 ring-accent' : ''}`}>
-            {PRIORITY_LABELS[next.priority] ?? `P${next.priority}`}
+            {priorityLabel(next.priority, next.reason)}
           </span>
         </span>
       </div>
