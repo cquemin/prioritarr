@@ -10,7 +10,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.slf4j.LoggerFactory
+import org.yoshiz.app.prioritarr.backend.ConnectionTestStatus
 import org.yoshiz.app.prioritarr.backend.config.Settings
+import org.yoshiz.app.prioritarr.backend.connections.ConnectionTestResult
 import org.yoshiz.app.prioritarr.backend.database.Database
 import org.yoshiz.app.prioritarr.backend.schemas.ProviderStatus
 
@@ -50,6 +52,13 @@ class HealthMonitor(
      * degrading priority scoring.
      */
     private val traktRateLimitedUntil: () -> java.time.Instant? = { null },
+    /**
+     * Non-null while [org.yoshiz.app.prioritarr.backend.clients.QbitLoginGuard]
+     * has paused qBit logins. The qBit probe itself is unauthenticated
+     * (it can't trip qBit's IP ban), so without this the banner would
+     * show qBit healthy while every real call is refused.
+     */
+    private val qbitLoginPausedReason: () -> String? = { null },
 ) {
 
     private val logger = LoggerFactory.getLogger(HealthMonitor::class.java)
@@ -83,6 +92,7 @@ class HealthMonitor(
         ).awaitAll()
 
         var unhealthy = 0
+        var failing = false
         for ((provider, probe) in results) {
             val statusWire = serialName(probe.status)
             // last_ok bump is "only when status==ok" — pass null otherwise
@@ -96,9 +106,21 @@ class HealthMonitor(
                 detail = probe.detail,
             )
             if (probe.status != ProviderStatus.OK) unhealthy++
+            if (probe.status == ProviderStatus.UNAUTH || probe.status == ProviderStatus.UNREACHABLE) failing = true
         }
+        hasFailures = failing
         unhealthy
     }
+
+    /**
+     * True when the last pass found a provider down or rejecting auth
+     * ("not configured" doesn't count). The scheduler re-probes every
+     * minute while this holds, so a boot-time failure — upstreams still
+     * starting — clears in about a minute instead of lingering for a
+     * full 5-minute cadence.
+     */
+    @Volatile var hasFailures: Boolean = false
+        private set
 
     // ------------------------------------------------------------------
     // per-provider probes
@@ -131,6 +153,7 @@ class HealthMonitor(
         if (s.qbitUrl.isNullOrBlank()) {
             return Probe(ProviderStatus.UNKNOWN, "not configured")
         }
+        qbitLoginPausedReason()?.let { return Probe(ProviderStatus.UNAUTH, it) }
         // Unauthenticated probe — just confirms qBit is reachable. Auth
         // is checked separately by the existing QBitClient on first use.
         return probeRaw(
@@ -211,10 +234,36 @@ class HealthMonitor(
         else -> Probe(ProviderStatus.UNREACHABLE, "HTTP ${status.value} ${status.description}")
     }
 
-    private fun serialName(s: ProviderStatus): String = when (s) {
-        ProviderStatus.OK -> "ok"
-        ProviderStatus.UNAUTH -> "unauth"
-        ProviderStatus.UNREACHABLE -> "unreachable"
-        ProviderStatus.UNKNOWN -> "unknown"
+    companion object {
+        /**
+         * Persist a Connections-tab test result as the provider's health
+         * row, so the banner and the card read the same state: a passing
+         * test clears the banner immediately instead of at the next pass.
+         * Callers must only do this when the test ran against the saved
+         * settings — a draft URL/key describes a hypothetical, not the
+         * live connection.
+         */
+        fun recordTestResult(db: Database, provider: String, result: ConnectionTestResult) {
+            val now = Database.nowIsoOffset()
+            val status = when (result.status) {
+                ConnectionTestStatus.CONNECTED.wire -> ProviderStatus.OK
+                ConnectionTestStatus.AUTH_FAILED.wire, ConnectionTestStatus.LOGIN_PAUSED.wire -> ProviderStatus.UNAUTH
+                else -> ProviderStatus.UNREACHABLE
+            }
+            db.upsertProviderHealth(
+                provider = provider,
+                status = serialName(status),
+                lastOk = if (status == ProviderStatus.OK) now else null,
+                lastCheck = now,
+                detail = if (status == ProviderStatus.OK) null else result.detail ?: result.status,
+            )
+        }
+
+        private fun serialName(s: ProviderStatus): String = when (s) {
+            ProviderStatus.OK -> "ok"
+            ProviderStatus.UNAUTH -> "unauth"
+            ProviderStatus.UNREACHABLE -> "unreachable"
+            ProviderStatus.UNKNOWN -> "unknown"
+        }
     }
 }

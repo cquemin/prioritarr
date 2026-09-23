@@ -439,7 +439,10 @@ function ConnectionCard({
   const onTest = () => {
     // Send only fields the user actually filled in; backend falls back
     // to the saved value otherwise. Skips the redacted "***" sentinel.
-    const body: Record<string, string | null> = {}
+    // `manual` marks a deliberate click: while qBit logins are paused
+    // (repeated rejections), only these get an attempt — the auto-test
+    // on page load doesn't.
+    const body: Record<string, string | boolean | null> = { manual: true }
     for (const f of fields) {
       const d = draft[f.key]?.trim()
       if (d && d !== '***') body[f.key] = d
@@ -469,7 +472,12 @@ function ConnectionCard({
       title={title}
       service={service}
       statusBadge={<ConnectionTestBadge result={test.data} pending={test.isPending} error={test.error} />}
-      inputs={
+      inputs={<>
+        {test.data?.status === 'login-paused' && test.data.detail && (
+          <div className="mb-3 rounded border border-red-800 bg-red-900/30 px-3 py-2 text-sm text-red-200">
+            {test.data.detail}
+          </div>
+        )}
         <CredentialsGrid
           fields={fields}
           current={current}
@@ -477,7 +485,7 @@ function ConnectionCard({
           setField={setField}
           revealSecrets={revealSecrets}
         />
-      }
+      </>}
       actions={<>
         <ActionButton
           variant="secondary"
@@ -555,6 +563,7 @@ function ConnectionTestBadge({
     'connection-failed': 'Wrong URL or upstream unreachable',
     'auth-failed': 'Wrong API key / credentials',
     'version-failed': 'Reached upstream but response wasn\u2019t the expected shape',
+    'login-paused': 'Stopped retrying login',
   }
   return (
     <span

@@ -65,6 +65,34 @@ class HealthMonitorTest {
         assertEquals("ok", trakt.status)
     }
 
+    @Test
+    fun qbit_reports_unauth_while_logins_are_paused_even_if_reachable() = runTest {
+        val db = freshDb()
+        val http = mockedClient { _ -> HttpStatusCode.OK to "{}" }
+        val monitor = HealthMonitor(db, { fullySetSettings() }, http, qbitLoginPausedReason = { "Stopped logging in" })
+
+        monitor.probeAll()
+
+        val qbit = db.listProviderHealth().single { it.provider == "qbit" }
+        assertEquals("unauth", qbit.status)
+        assertEquals("Stopped logging in", qbit.detail)
+        assertEquals(true, monitor.hasFailures)
+    }
+
+    @Test
+    fun a_passing_connection_test_clears_the_banner_row() = runTest {
+        val db = freshDb()
+        db.upsertProviderHealth("trakt", "unauth", lastOk = null, lastCheck = "2026-01-01T00:00:00Z", detail = "HTTP 401")
+
+        HealthMonitor.recordTestResult(db, "trakt",
+            org.yoshiz.app.prioritarr.backend.connections.ConnectionTestResult(true, "connected"))
+
+        val trakt = db.listProviderHealth().single { it.provider == "trakt" }
+        assertEquals("ok", trakt.status)
+        assertNull(trakt.detail)
+        assertNotNull(trakt.last_ok)
+    }
+
     private fun mockedClient(handler: (urlString: String) -> Pair<HttpStatusCode, String>): HttpClient {
         val engine = MockEngine { req ->
             val (status, body) = handler(req.url.toString())

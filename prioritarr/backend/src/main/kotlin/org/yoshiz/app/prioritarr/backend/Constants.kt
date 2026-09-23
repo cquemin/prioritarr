@@ -80,6 +80,8 @@ enum class ConnectionTestStatus(val wire: String) {
     AUTH_FAILED("auth-failed"),
     /** Reached + auth ok, but the response shape doesn't match (wrong path or unsupported version). */
     VERSION_FAILED("version-failed"),
+    /** qBit only: login attempts paused after repeated rejections (see QbitLoginGuard). */
+    LOGIN_PAUSED("login-paused"),
 }
 
 /**

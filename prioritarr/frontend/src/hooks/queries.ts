@@ -641,7 +641,7 @@ export function useConfigureWebhook() {
 // ---- Connection tester ----
 export interface ConnectionTestResult {
   ok: boolean
-  /** "connected" | "connection-failed" | "auth-failed" | "version-failed" */
+  /** "connected" | "connection-failed" | "auth-failed" | "version-failed" | "login-paused" */
   status: string
   detail?: string | null
   version?: string | null
@@ -653,12 +653,17 @@ export interface ConnectionTestResult {
  * accept candidate values without the user pre-saving.
  */
 export function useTestConnection() {
+  const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { service: string; body: Record<string, string | null> }) =>
+    mutationFn: (v: { service: string; body: Record<string, string | boolean | null> }) =>
       rawFetch<ConnectionTestResult>(`/api/v2/connections/${v.service}/test`, {
         method: 'POST',
         body: JSON.stringify(v.body),
       }),
+    // A test of the saved settings is written to the same provider_health
+    // row the banner reads, so refetch it — otherwise a passing test
+    // leaves a stale failure banner up until the next minute's poll.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['health', 'providers'] }),
   })
 }
 

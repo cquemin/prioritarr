@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.yoshiz.app.prioritarr.backend.ConnectionTestStatus
 import org.yoshiz.app.prioritarr.backend.TraktApi
+import org.yoshiz.app.prioritarr.backend.clients.QbitLoginGuard
 
 /**
  * Connection test result. Shape is shared with the frontend wire
@@ -140,37 +141,63 @@ suspend fun testTautulli(rawUrl: String, apiKey: String): ConnectionTestResult =
 }
 
 /**
- * qBittorrent: POST /api/v2/auth/login with username + password. The
- * response body is the literal text "Ok." on success, "Fails." on
- * bad credentials. Skip-auth-for-localhost setups still go through
- * this endpoint (it just always returns Ok.).
+ * qBittorrent: POST /api/v2/auth/login with username + password.
+ * Success is any 2xx whose body isn't "Fails.": qBit < 5.2 answers
+ * 200 "Ok.", 5.2+ answers 204 with an empty body. "Fails." (or 403,
+ * an IP ban) means rejected credentials, which count against
+ * [guard] — qBit bans the IP after 5 of those, so the guard stops
+ * automatic attempts at 3. [manual] marks an explicit button press,
+ * which gets one attempt even while paused.
  */
-suspend fun testQbit(rawUrl: String, username: String, password: String): ConnectionTestResult = testClient().use { http ->
-    val url = "${normalize(rawUrl)}/api/v2/auth/login"
-    val resp: HttpResponse = try {
-        http.submitForm(
-            url = url,
-            formParameters = parameters {
-                append("username", username)
-                append("password", password)
-            },
-        )
-    } catch (e: Throwable) { return@use connectionFailure(e) }
-    val body = try { resp.bodyAsText().trim() } catch (_: Throwable) { "" }
-    when {
-        resp.status.value == 403 -> ConnectionTestResult(false, ConnectionTestStatus.AUTH_FAILED.wire, "qBit returned 403 — IP banned, or WebUI auth disabled but no host whitelisted.")
-        body == "Ok." -> {
-            // Probe the version too so the UI can show something useful.
-            val v = try {
-                http.get("${normalize(rawUrl)}/api/v2/app/version") {
-                    header("Cookie", resp.headers["set-cookie"] ?: "")
-                }.bodyAsText().trim()
-            } catch (_: Throwable) { null }
-            ConnectionTestResult(true, ConnectionTestStatus.CONNECTED.wire, version = v)
+suspend fun testQbit(
+    rawUrl: String,
+    username: String,
+    password: String,
+    manual: Boolean = false,
+    guard: QbitLoginGuard = QbitLoginGuard.shared,
+): ConnectionTestResult {
+    if (!manual) guard.pausedReason()?.let {
+        return ConnectionTestResult(false, ConnectionTestStatus.LOGIN_PAUSED.wire, it)
+    }
+    return testClient().use { http ->
+        val url = "${normalize(rawUrl)}/api/v2/auth/login"
+        val resp: HttpResponse = try {
+            http.submitForm(
+                url = url,
+                formParameters = parameters {
+                    append("username", username)
+                    append("password", password)
+                },
+            )
+        } catch (e: Throwable) { return@use connectionFailure(e) }
+        val body = try { resp.bodyAsText().trim() } catch (_: Throwable) { "" }
+        fun rejected(reason: String, message: String): ConnectionTestResult {
+            guard.recordFailure(reason)
+            return guard.pausedReason()
+                ?.let { ConnectionTestResult(false, ConnectionTestStatus.LOGIN_PAUSED.wire, it) }
+                ?: ConnectionTestResult(false, ConnectionTestStatus.AUTH_FAILED.wire, message)
         }
-        body == "Fails." -> ConnectionTestResult(false, ConnectionTestStatus.AUTH_FAILED.wire, "Username or password rejected.")
-        resp.status.value !in 200..299 -> ConnectionTestResult(false, ConnectionTestStatus.VERSION_FAILED.wire, "HTTP ${resp.status.value}.")
-        else -> ConnectionTestResult(false, ConnectionTestStatus.VERSION_FAILED.wire, "Unexpected response: ${body.take(80)}")
+        when {
+            resp.status.value == 403 -> rejected("HTTP 403 — IP banned",
+                "qBit returned 403 — IP banned, or WebUI auth disabled but no host whitelisted.")
+            body == "Fails." -> rejected("username or password rejected", "Username or password rejected.")
+            resp.status.value in 200..299 -> {
+                guard.recordSuccess()
+                // Probe the version too so the UI can show something useful.
+                // Send back only name=value: the raw Set-Cookie carries
+                // attributes (path, expires) that aren't valid in Cookie, and
+                // the SID name is port-suffixed since 5.2 (QBT_SID_<port>).
+                val cookie = resp.headers.getAll("set-cookie").orEmpty()
+                    .joinToString("; ") { it.substringBefore(';').trim() }
+                val v = try {
+                    http.get("${normalize(rawUrl)}/api/v2/app/version") {
+                        if (cookie.isNotEmpty()) header("Cookie", cookie)
+                    }.bodyAsText().trim()
+                } catch (_: Throwable) { null }
+                ConnectionTestResult(true, ConnectionTestStatus.CONNECTED.wire, version = v)
+            }
+            else -> ConnectionTestResult(false, ConnectionTestStatus.VERSION_FAILED.wire, "HTTP ${resp.status.value}.")
+        }
     }
 }
 

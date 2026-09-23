@@ -1053,11 +1053,21 @@ fun Route.v2Routes(state: AppState) {
         // the live setting if the user didn't override (and skipping
         // the redaction sentinel "***" so a redacted echo doesn't get
         // sent as a literal credential).
+        // Tracks whether any value differs from the saved one: only a
+        // test of the saved settings describes the live connection and
+        // may update the health banner.
+        var usesDraft = false
         fun field(key: String, baseline: String?): String {
             val provided = patch[key]?.jsonPrimitive?.contentOrNull
-            return if (!provided.isNullOrBlank() && provided != "***") provided
-                else baseline.orEmpty()
+            if (!provided.isNullOrBlank() && provided != "***") {
+                if (provided != baseline.orEmpty()) usesDraft = true
+                return provided
+            }
+            return baseline.orEmpty()
         }
+        // Explicit button press (vs. the auto-test on page load). Lets
+        // qBit make one login attempt even while the login guard is paused.
+        val manual = patch["manual"]?.jsonPrimitive?.booleanOrNull == true
         // Live settings, not the boot snapshot: the Trakt access_token
         // can be refreshed at runtime (persisted to the DB override), so
         // testing against state.settings would keep using the stale token
@@ -1079,6 +1089,7 @@ fun Route.v2Routes(state: AppState) {
                 rawUrl = field("qbitUrl", s.qbitUrl),
                 username = field("qbitUsername", s.qbitUsername),
                 password = field("qbitPassword", s.qbitPassword),
+                manual = manual,
             )
             org.yoshiz.app.prioritarr.backend.ConnectionService.SAB -> org.yoshiz.app.prioritarr.backend.connections.testSab(
                 rawUrl = field("sabUrl", s.sabUrl),
@@ -1096,6 +1107,9 @@ fun Route.v2Routes(state: AppState) {
                 rawUrl = field("tdarrUrl", s.tdarrUrl),
                 apiKey = field("tdarrApiKey", s.tdarrApiKey),
             )
+        }
+        if (!usesDraft && service != org.yoshiz.app.prioritarr.backend.ConnectionService.TDARR) {
+            org.yoshiz.app.prioritarr.backend.health.HealthMonitor.recordTestResult(state.db, service.wire, result)
         }
         call.respond(result)
     }

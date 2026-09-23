@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class QBitClientTest {
@@ -58,6 +59,39 @@ class QBitClientTest {
         sessionValid = false // qBittorrent restarted
         client.ping()
         assertEquals(2, logins)
+    }
+
+    @Test
+    fun `accepts qbit 5_2's empty 204 login`() = runTest {
+        var sessionValid = false
+        val engine = MockEngine { req ->
+            when {
+                req.url.encodedPath.endsWith("/auth/login") -> { sessionValid = true; respond("", HttpStatusCode.NoContent) }
+                !sessionValid -> respond("Forbidden", HttpStatusCode.Forbidden)
+                else -> respond("v5.2.3", HttpStatusCode.OK)
+            }
+        }
+        val guard = QbitLoginGuard()
+        val client = QBitClient("http://vpn:6880", "admin", "pw", HttpClient(engine) { expectSuccess = true }, guard)
+        client.ping()
+        assertEquals(0, guard.failureCount())
+    }
+
+    @Test
+    fun `stops logging in after three rejections and surfaces the reason`() = runTest {
+        var logins = 0
+        val engine = MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/auth/login")) { logins++; respond("Fails.", HttpStatusCode.OK) }
+            else respond("Forbidden", HttpStatusCode.Forbidden)
+        }
+        val guard = QbitLoginGuard()
+        val client = QBitClient("http://vpn:6880", "admin", "stale", HttpClient(engine) { expectSuccess = true }, guard)
+
+        repeat(5) { assertFailsWith<QbitAuthException> { client.ping() } }
+
+        assertEquals(3, logins, "qBit bans the IP at 5 failures; we must stop at 3")
+        val e = assertFailsWith<QbitAuthException> { client.ping() }
+        assertTrue(e.message!!.contains("Stopped logging in"))
     }
 
     @Test

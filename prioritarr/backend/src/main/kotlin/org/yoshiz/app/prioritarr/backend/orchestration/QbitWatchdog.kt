@@ -49,6 +49,12 @@ class QbitWatchdog(
 
         val reachable = try {
             ping(); true
+        } catch (e: org.yoshiz.app.prioritarr.backend.clients.QbitAuthException) {
+            // qBit answered — it's our credentials that are wrong (or the
+            // login guard has paused). A restart can't fix that and would
+            // only interrupt downloads, so report it and leave state alone.
+            logger.warn("qbit-watchdog: qBittorrent is up but login failed: {}", e.message)
+            return JobOutcome(summary = "qBittorrent up, login failing: ${e.message}", noop = true)
         } catch (e: Exception) {
             logger.debug("qbit-watchdog: ping failed: {}", e.message)
             false

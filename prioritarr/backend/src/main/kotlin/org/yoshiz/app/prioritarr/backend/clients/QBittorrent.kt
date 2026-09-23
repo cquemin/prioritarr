@@ -6,6 +6,7 @@ import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.parameters
@@ -25,6 +26,7 @@ open class QBitClient(
     private val username: String = "",
     private val password: String = "",
     private val http: HttpClient,
+    private val loginGuard: QbitLoginGuard = QbitLoginGuard.shared,
 ) : DownloadClient {
     override val clientName: String = org.yoshiz.app.prioritarr.backend.DownloadClientName.QBIT.wire
 
@@ -197,14 +199,36 @@ open class QBitClient(
         }
     }
 
+    /**
+     * Log in, counting rejections against [loginGuard] and refusing to try
+     * once it has paused — see [QbitLoginGuard] for why. Throws
+     * [QbitAuthException] on rejection so callers see "can't log in"
+     * instead of a follow-up 403 that looks like qBit being down.
+     */
     private suspend fun login() {
-        http.submitForm(
-            url = "$root/api/v2/auth/login",
-            formParameters = Parameters.build {
-                append("username", username)
-                append("password", password)
-            },
-        )
+        loginGuard.pausedReason()?.let { throw QbitAuthException(it) }
+        val resp = try {
+            http.submitForm(
+                url = "$root/api/v2/auth/login",
+                formParameters = Parameters.build {
+                    append("username", username)
+                    append("password", password)
+                },
+            )
+        } catch (e: ClientRequestException) {
+            if (e.response.status == HttpStatusCode.Forbidden) {
+                loginGuard.recordFailure("HTTP 403 — IP banned")
+                throw QbitAuthException(loginGuard.pausedReason() ?: "qBittorrent refused the login (HTTP 403 — IP banned).")
+            }
+            throw e
+        }
+        // qBit < 5.2 answers 200 "Ok."; 5.2+ answers 204 with no body.
+        // Only the literal "Fails." means the credentials were rejected.
+        if (resp.bodyAsText().trim() == "Fails.") {
+            loginGuard.recordFailure("username or password rejected")
+            throw QbitAuthException(loginGuard.pausedReason() ?: "qBittorrent rejected the username or password.")
+        }
+        loginGuard.recordSuccess()
     }
 
     /**

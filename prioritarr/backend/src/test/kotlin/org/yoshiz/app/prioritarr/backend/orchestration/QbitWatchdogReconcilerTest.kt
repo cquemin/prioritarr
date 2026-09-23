@@ -57,6 +57,27 @@ class QbitWatchdogReconcilerTest {
         assertTrue(w.isConfirmedDown())
     }
 
+    @Test fun login_failure_never_restarts_qbit() = runTest {
+        // qBit answered — our credentials are wrong (or the login guard
+        // paused). Restarting can't fix that and would interrupt downloads.
+        val calls = Calls()
+        var clock = t0
+        val w = QbitWatchdog(
+            ping = { throw org.yoshiz.app.prioritarr.backend.clients.QbitAuthException("Stopped logging in") },
+            getListenPort = { 38482 }, setListenPort = { calls.ports += it }, forwardedPort = { 38482 },
+            inspect = { exited }, startContainer = { calls.started += it }, restartContainer = { calls.restarted += it },
+            containerNames = { "qbittorrent" to "vpn" }, now = { clock }, cfg = { cfg }, dryRun = { false },
+        )
+        repeat(4) {
+            val out = w.reconcile()
+            assertTrue(out.noop)
+            assertTrue(out.summary!!.contains("login failing"))
+            clock = clock.plusSeconds(120)
+        }
+        assertTrue(calls.started.isEmpty() && calls.restarted.isEmpty())
+        assertFalse(w.isConfirmedDown())
+    }
+
     @Test fun stale_listen_port_is_synced_when_reachable() = runTest {
         val calls = Calls()
         val w = watchdog(reachable = { true }, listenPort = { 48601 }, forwarded = { 38482 }, clock = { t0 }, calls = calls)

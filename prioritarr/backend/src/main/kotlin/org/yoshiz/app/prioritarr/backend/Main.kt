@@ -482,6 +482,7 @@ fun main() {
         settingsProvider = { liveSettings(db, settings) },
         http = healthHttp,
         traktRateLimitedUntil = { traktClient?.rateLimitedUntil() },
+        qbitLoginPausedReason = { org.yoshiz.app.prioritarr.backend.clients.QbitLoginGuard.shared.pausedReason() },
     )
 
     // Stateful across ticks (carries the consecutive-idle counter that
@@ -1130,8 +1131,10 @@ fun main() {
                 // Cadence intentionally hard-coded for now — surfacing it
                 // as a setting buys little (5 min is a fine default and
                 // changing it doesn't change correctness) and adds a UI
-                // knob users would mostly leave alone.
-                cadenceMinutes = { 5L },
+                // knob users would mostly leave alone. Drops to 1 min while
+                // something is failing so a transient outage (typically
+                // upstreams still booting) clears from the banner quickly.
+                cadenceMinutes = { if (healthMonitor.hasFailures) 1L else 5L },
                 weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
                 // Run once a few seconds after boot so the dashboard
                 // banner doesn't sit empty on first paint.
