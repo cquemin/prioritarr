@@ -140,22 +140,29 @@ open class QBitClient(
         }
     }
 
-    suspend fun pause(hashes: List<String>) {
-        request<Unit> {
-            http.submitForm(
-                url = "$root/api/v2/torrents/pause",
-                formParameters = parameters { append("hashes", hashes.joinToString("|")) },
-            )
-            Unit
-        }
-    }
+    suspend fun pause(hashes: List<String>) = torrentsAction("stop", legacy = "pause", hashes)
 
-    suspend fun resume(hashes: List<String>) {
-        request<Unit> {
+    suspend fun resume(hashes: List<String>) = torrentsAction("start", legacy = "resume", hashes)
+
+    /**
+     * qBittorrent 5.0 renamed torrents/pause|resume to stop|start and the
+     * old paths now 404 (qBit logs "No such method
+     * TorrentsController::resumeAction()"). Try the current name first and
+     * fall back to the legacy one only on 404, so both 4.x and 5.x work.
+     */
+    private suspend fun torrentsAction(action: String, legacy: String, hashes: List<String>) {
+        suspend fun post(name: String) {
             http.submitForm(
-                url = "$root/api/v2/torrents/resume",
+                url = "$root/api/v2/torrents/$name",
                 formParameters = parameters { append("hashes", hashes.joinToString("|")) },
             )
+        }
+        request<Unit> {
+            try {
+                post(action)
+            } catch (e: ClientRequestException) {
+                if (e.response.status == HttpStatusCode.NotFound) post(legacy) else throw e
+            }
             Unit
         }
     }

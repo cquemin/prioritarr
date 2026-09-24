@@ -5,6 +5,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,7 +15,12 @@ import org.yoshiz.app.prioritarr.backend.ConnectionTestStatus
 import org.yoshiz.app.prioritarr.backend.config.Settings
 import org.yoshiz.app.prioritarr.backend.connections.ConnectionTestResult
 import org.yoshiz.app.prioritarr.backend.database.Database
+import org.yoshiz.app.prioritarr.backend.orchestration.parseCommands
 import org.yoshiz.app.prioritarr.backend.schemas.ProviderStatus
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import java.time.Duration
+import java.time.Instant
 
 /**
  * Probes the upstreams Prioritarr reads from and writes a single
@@ -59,6 +65,7 @@ class HealthMonitor(
      * show qBit healthy while every real call is refused.
      */
     private val qbitLoginPausedReason: () -> String? = { null },
+    private val now: () -> Instant = { Instant.now() },
 ) {
 
     private val logger = LoggerFactory.getLogger(HealthMonitor::class.java)
@@ -130,12 +137,40 @@ class HealthMonitor(
         if (s.sonarrUrl.isBlank() || s.sonarrApiKey.isBlank()) {
             return Probe(ProviderStatus.UNKNOWN, "not configured")
         }
-        return probeWithApiKeyHeader(
+        val status = probeWithApiKeyHeader(
             url = "${s.sonarrUrl.trimEnd('/')}/api/v3/system/status",
             keyHeader = "X-Api-Key",
             keyValue = s.sonarrApiKey,
         )
+        if (status.status != ProviderStatus.OK) return status
+        return probeSonarrRssBacklog(s) ?: status
     }
+
+    /**
+     * Sonarr answering its API doesn't mean it's grabbing anything. New
+     * episodes are only found by RssSync, and when every command slot is
+     * held (long backfill searches, a wedge) RssSync just sits `queued`.
+     * On 2026-09-23 one waited from 03:04 onward while two P1 episodes
+     * aired, with every probe reporting Sonarr "ok". Flags an RssSync
+     * queued longer than [RSS_QUEUED_ALERT_MINUTES]; best-effort, a failed
+     * command poll never downgrades an otherwise healthy Sonarr.
+     */
+    private suspend fun probeSonarrRssBacklog(s: Settings): Probe? = runCatching {
+        val resp: HttpResponse = http.get("${s.sonarrUrl.trimEnd('/')}/api/v3/command") {
+            header("X-Api-Key", s.sonarrApiKey)
+        }
+        if (resp.status.value !in 200..299) return@runCatching null
+        val commands = parseCommands(Json.parseToJsonElement(resp.bodyAsText()).jsonArray)
+        val oldest = commands
+            .filter { it.name == "RssSync" && it.status == "queued" && it.queued != null }
+            .minByOrNull { it.queued!! } ?: return@runCatching null
+        val minutes = Duration.between(oldest.queued, now()).toMinutes()
+        if (minutes < RSS_QUEUED_ALERT_MINUTES) null
+        else Probe(
+            ProviderStatus.UNREACHABLE,
+            "RSS sync has been queued for $minutes min — Sonarr's command slots are full, so new episodes aren't being grabbed",
+        )
+    }.getOrNull()
 
     private suspend fun probeTautulli(s: Settings): Probe {
         if (s.tautulliUrl.isNullOrBlank() || s.tautulliApiKey.isNullOrBlank()) {
@@ -235,6 +270,9 @@ class HealthMonitor(
     }
 
     companion object {
+        /** RssSync normally waits seconds; half an hour queued means it isn't going to run. */
+        const val RSS_QUEUED_ALERT_MINUTES = 30L
+
         /**
          * Persist a Connections-tab test result as the provider's health
          * row, so the banner and the card read the same state: a passing

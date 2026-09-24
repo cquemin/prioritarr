@@ -9,7 +9,7 @@ class SearchQueueHelpersTest {
     private val sample = listOf(
         cmd(1, "SeriesSearch", "started"),
         cmd(2, "SeasonSearch", "queued"),
-        cmd(3, "CutoffUnmetSearch", "queued"),
+        cmd(3, "CutoffUnmetEpisodeSearch", "queued"), // the name prioritarr actually sends
         cmd(4, "EpisodeSearch", "started"), // P1/P2 — counts toward congestion, NOT cancellable
         cmd(5, "SeriesSearch", "completed"), // not active
         cmd(6, "RefreshSeries", "started"), // not a search
@@ -19,8 +19,13 @@ class SearchQueueHelpersTest {
         assertEquals(4, pendingSearchCount(sample))
     }
 
-    @Test fun cancellable_excludes_episodesearch_and_inactive() {
-        assertEquals(listOf(1L, 2L, 3L), cancellableBackfillSearchIds(sample))
+    @Test fun cancellable_is_queued_backfill_only() {
+        // 1 is a running SeriesSearch: Sonarr 409s a cancel on started commands.
+        assertEquals(listOf(2L, 3L), cancellableBackfillSearchIds(sample))
+    }
+
+    @Test fun active_backfill_counts_queued_and_running_backfill_only() {
+        assertEquals(3, activeBackfillCount(sample))
     }
 
     @Test fun cancellable_never_includes_a_queued_p1_episode_search() {

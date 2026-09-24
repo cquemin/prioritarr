@@ -95,6 +95,40 @@ class QBitClientTest {
     }
 
     @Test
+    fun `pause and resume use qbit 5's stop and start`() = runTest {
+        val paths = mutableListOf<String>()
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            paths += path
+            // qBit 5.x: the legacy endpoints are gone.
+            if (path.endsWith("/torrents/pause") || path.endsWith("/torrents/resume")) respond("", HttpStatusCode.NotFound)
+            else respond("", HttpStatusCode.OK)
+        }
+        val client = QBitClient("http://vpn:6880", http = HttpClient(engine) { expectSuccess = true }, loginGuard = QbitLoginGuard())
+        client.pause(listOf("a"))
+        client.resume(listOf("a"))
+        assertEquals(listOf("/api/v2/torrents/stop", "/api/v2/torrents/start"), paths)
+    }
+
+    @Test
+    fun `falls back to pause and resume on qbit 4`() = runTest {
+        val paths = mutableListOf<String>()
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            paths += path
+            if (path.endsWith("/torrents/stop") || path.endsWith("/torrents/start")) respond("", HttpStatusCode.NotFound)
+            else respond("", HttpStatusCode.OK)
+        }
+        val client = QBitClient("http://vpn:6880", http = HttpClient(engine) { expectSuccess = true }, loginGuard = QbitLoginGuard())
+        client.pause(listOf("a"))
+        client.resume(listOf("a"))
+        assertEquals(
+            listOf("/api/v2/torrents/stop", "/api/v2/torrents/pause", "/api/v2/torrents/start", "/api/v2/torrents/resume"),
+            paths,
+        )
+    }
+
+    @Test
     fun `listen port is read from preferences and written via setPreferences`() = runTest {
         var posted: String? = null
         val engine = MockEngine { req ->

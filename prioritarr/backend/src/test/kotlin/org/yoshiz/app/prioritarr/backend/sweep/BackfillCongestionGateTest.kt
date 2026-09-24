@@ -66,4 +66,22 @@ class BackfillCongestionGateTest {
         )
         assertEquals(listOf(2L), fake.seriesSearched)
     }
+
+    /**
+     * The sweep fires several series searches in a row; congestion is only
+     * checked once at the start. The slot check runs before each one, so the
+     * sweep stops as soon as backfill would take Sonarr's last free slot.
+     */
+    @Test fun stops_queuing_backfill_once_the_slots_are_full() = runTest {
+        val fake = FakeSonarr(buildJsonArray { (2L..6L).forEach { add(rec(it, it * 10)) } })
+        runBackfillSweep(
+            sonarr = fake, db = freshDb(),
+            p5Ratchet = P5RatchetConfig(), bandwidth = BandwidthSettings(), telemetry = null,
+            maxSearches = 10, delaySeconds = 0, dryRun = false,
+            p1p2MaxPerSweep = 20, p1p2CooldownMinutes = 30,
+            backfillSlotFree = { fake.seriesSearched.size < 2 },
+            priorityForSeriesFn = { PriorityResult(3, "P3", "") },
+        )
+        assertEquals(2, fake.seriesSearched.size)
+    }
 }

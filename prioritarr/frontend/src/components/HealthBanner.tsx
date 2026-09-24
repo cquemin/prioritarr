@@ -72,7 +72,7 @@ export function HealthBanner() {
           >
             <span className="font-semibold">{p.label}</span>{' '}
             <span className="opacity-80">
-              {statusLabel(p.status)}
+              {statusLabel(p.status, !!p.detail)}
               {p.detail ? ` — ${p.detail}` : ''}
             </span>
             {p.lastOkAt && (
@@ -95,12 +95,15 @@ export function HealthBanner() {
   )
 }
 
-function statusLabel(status: string): string {
+// "unreachable" also covers "answers, but isn't working" (e.g. Sonarr's RSS
+// sync stuck in its queue); when the backend explains, let the detail speak
+// instead of guessing "service may be down".
+function statusLabel(status: string, hasDetail: boolean): string {
   switch (status) {
     case 'unauth':
       return 'authentication failed — click to re-auth'
     case 'unreachable':
-      return 'unreachable — service may be down'
+      return hasDetail ? 'not working' : 'unreachable — service may be down'
     default:
       return status
   }

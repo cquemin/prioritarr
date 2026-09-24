@@ -103,11 +103,17 @@ open class SonarrClient(
         }
     }
 
-    /** Cancel a Sonarr command. Fire-and-forget; response body unused. */
+    /**
+     * Cancel a queued Sonarr command. Throws on a non-2xx answer — Sonarr
+     * refuses (409) to cancel a command that has already started, and this
+     * client doesn't set expectSuccess, so without the check a failed cancel
+     * looked exactly like a successful one.
+     */
     open suspend fun cancelCommand(id: Long) {
-        http.delete("$root/api/v3/command/$id") {
+        val resp = http.delete("$root/api/v3/command/$id") {
             header("X-Api-Key", apiKey)
         }
+        check(resp.status.value in 200..299) { "Sonarr refused to cancel command $id: HTTP ${resp.status.value}" }
     }
 
     open suspend fun triggerSeriesSearch(seriesId: Long): JsonObject =

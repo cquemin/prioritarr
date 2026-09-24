@@ -168,6 +168,7 @@ suspend fun runP5SeasonRatchet(
     db: Database,
     delaySeconds: Int,
     dryRun: Boolean,
+    slotFree: suspend () -> Boolean = { true },
 ): Int {
     if (plan.actions.isEmpty()) return 0
     var fired = 0
@@ -182,6 +183,10 @@ suspend fun runP5SeasonRatchet(
             is RatchetAction.SeasonSearch -> "season"
             is RatchetAction.EpisodeSearch -> "episode"
             is RatchetAction.SeriesSearch -> "series"
+        }
+        if (!dryRun && !slotFree()) {
+            logger.info("[p5-ratchet] sonarr backfill slots full; deferring rest so P1 + RSS keep a slot")
+            break
         }
         if (dryRun) {
             logger.info("[p5-ratchet] DRY RUN: would {} for series {} action={}",

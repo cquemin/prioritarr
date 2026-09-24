@@ -79,6 +79,10 @@ internal suspend fun runBackfillSweep(
     // sweep because Sonarr's command queue is congested; Pass A1 (P1/P2)
     // still runs.
     lowPriorityCongested: Boolean = false,
+    // Checked before each P3/P4/P5 search: false once backfill holds
+    // MAX_CONCURRENT_BACKFILL of Sonarr's 3 command slots, so P1 searches
+    // and RssSync always have one (see SearchQueueControl.backfillSlotFree).
+    backfillSlotFree: suspend () -> Boolean = { true },
     // Test seam: allows unit tests to supply a simple lambda without
     // constructing a full PriorityService (which needs SonarrClient,
     // watch providers, DB, etc.). Production callers use the overload
@@ -133,9 +137,15 @@ internal suspend fun runBackfillSweep(
     // ---- Pass A2: P3/P4 series-level ----
     var fired = 0
     val passA2 = order.filter { it.priority in 3..4 }
+    var slotsFull = false
     for (entry in passA2) {
         if (fired >= maxSearches) {
             logger.info("[backfill] hit max searches ({}), deferring rest", maxSearches)
+            break
+        }
+        if (!dryRun && !backfillSlotFree()) {
+            logger.info("[backfill] sonarr backfill slots full; deferring rest so P1 + RSS keep a slot")
+            slotsFull = true
             break
         }
         if (dryRun) {
@@ -151,8 +161,8 @@ internal suspend fun runBackfillSweep(
         fired++
     }
 
-    // ---- Pass B: P5 ratchet (unchanged) ----
-    if (fired >= maxSearches) return p1p2Fired + fired
+    // ---- Pass B: P5 ratchet ----
+    if (fired >= maxSearches || slotsFull) return p1p2Fired + fired
     val p5Entries = order.filter { it.priority == 5 }
     if (p5Entries.isEmpty()) return p1p2Fired + fired
 
@@ -197,7 +207,10 @@ internal suspend fun runBackfillSweep(
         budgetRemaining = maxSearches - fired, ratchetActive = ratchetActive,
     )
     val plan = buildP5RatchetPlan(planInputs)
-    fired += runP5SeasonRatchet(plan = plan, sonarr = sonarr, db = db, delaySeconds = delaySeconds, dryRun = dryRun)
+    fired += runP5SeasonRatchet(
+        plan = plan, sonarr = sonarr, db = db, delaySeconds = delaySeconds, dryRun = dryRun,
+        slotFree = backfillSlotFree,
+    )
     return p1p2Fired + fired
 }
 
@@ -233,6 +246,7 @@ suspend fun runBackfillSweep(
     p1p2MaxPerSweep: Int,
     p1p2CooldownMinutes: Int,
     lowPriorityCongested: Boolean = false,
+    backfillSlotFree: suspend () -> Boolean = { true },
 ): Int = runBackfillSweep(
     sonarr = sonarr,
     db = db,
@@ -245,6 +259,7 @@ suspend fun runBackfillSweep(
     p1p2MaxPerSweep = p1p2MaxPerSweep,
     p1p2CooldownMinutes = p1p2CooldownMinutes,
     lowPriorityCongested = lowPriorityCongested,
+    backfillSlotFree = backfillSlotFree,
     priorityForSeriesFn = priorityService::priorityForSeries,
 )
 
@@ -254,8 +269,10 @@ suspend fun runCutoffSweep(
     maxSearches: Int,
     delaySeconds: Int,
     dryRun: Boolean,
+    backfillSlotFree: suspend () -> Boolean = { true },
 ): Int = runSweep(
     name = "cutoff",
+    slotFree = backfillSlotFree,
     fetch = { sonarr.getWantedCutoff() },
     trigger = { sonarr.triggerCutoffSearch(it) },
     priorityService = priorityService,
@@ -272,6 +289,7 @@ private suspend fun runSweep(
     maxSearches: Int,
     delaySeconds: Int,
     dryRun: Boolean,
+    slotFree: suspend () -> Boolean = { true },
 ): Int {
     val records = try { fetch() } catch (e: Exception) {
         logger.warn("[{}] fetch failed: {}", name, e.message); return 0
@@ -286,6 +304,10 @@ private suspend fun runSweep(
     for (entry in order) {
         if (searched >= maxSearches) {
             logger.info("[{}] hit max searches ({}), deferring rest", name, maxSearches)
+            break
+        }
+        if (!dryRun && !slotFree()) {
+            logger.info("[{}] sonarr backfill slots full; deferring rest so P1 + RSS keep a slot", name)
             break
         }
         if (dryRun) {

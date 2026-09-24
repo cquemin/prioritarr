@@ -508,12 +508,18 @@ fun main() {
         settings.dockerProxyUrl?.let {
             org.yoshiz.app.prioritarr.backend.clients.DockerRestartClient(it, tdarrHttp)
         }
+    // Stuck = no progress-message change for stallMinutes, not merely a long
+    // runtime (see CommandProgressTracker).
+    val sonarrCommandProgress = org.yoshiz.app.prioritarr.backend.orchestration.CommandProgressTracker()
     val sonarrWatchdog = org.yoshiz.app.prioritarr.backend.orchestration.SonarrWatchdog(
         getStuckCommands = {
+            val now = java.time.Instant.now()
+            val commands = org.yoshiz.app.prioritarr.backend.orchestration.parseCommands(sonarr.getCommands())
             org.yoshiz.app.prioritarr.backend.orchestration.stuckCommands(
-                org.yoshiz.app.prioritarr.backend.orchestration.parseCommands(sonarr.getCommands()),
-                java.time.Instant.now(),
+                commands,
+                now,
                 liveSettings(db, settings).intervals.sonarrWatchdogStallMinutes,
+                sonarrCommandProgress.observe(commands, now),
             )
         },
         appRestart = { sonarr.restartApp() },
@@ -1070,6 +1076,7 @@ fun main() {
                         p1p2MaxPerSweep = s.intervals.backfillP1P2MaxPerSweep,
                         p1p2CooldownMinutes = s.intervals.backfillP1P2CooldownMinutes,
                         lowPriorityCongested = searchQueueControl.isCongested(),
+                        backfillSlotFree = { searchQueueControl.backfillSlotFree() },
                     )
                     org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome()
                 },
@@ -1121,6 +1128,7 @@ fun main() {
                             maxSearches = s.intervals.cutoffMaxSearchesPerSweep,
                             delaySeconds = s.intervals.backfillDelayBetweenSearchesSeconds,
                             dryRun = s.dryRun,
+                            backfillSlotFree = { searchQueueControl.backfillSlotFree() },
                         )
                         org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome()
                     }

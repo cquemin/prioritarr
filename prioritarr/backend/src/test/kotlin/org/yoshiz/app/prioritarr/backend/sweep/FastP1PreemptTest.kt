@@ -48,7 +48,7 @@ class FastP1PreemptTest {
     @Test fun cancels_backfill_before_firing_when_candidates_exist() = runTest {
         val fake = FakeSonarr(buildJsonArray { add(rec(1L, 11L, "2024-01-09T22:00:00Z")) }) // P1 in window
         val cancelled = mutableListOf<Long>()
-        val control = controlOver(listOf(SonarrCommand(7, "SeriesSearch", "started", null)), cancelled)
+        val control = controlOver(listOf(SonarrCommand(7, "SeriesSearch", "queued", null)), cancelled)
         val fired = runFastP1Sweep(
             sonarr = fake, db = freshDb(),
             priorityForSeriesFn = { PriorityResult(1, "P1", "") },
@@ -64,7 +64,7 @@ class FastP1PreemptTest {
     @Test fun no_candidates_means_no_cancellation() = runTest {
         val fake = FakeSonarr(buildJsonArray { add(rec(2L, 21L, "2024-01-09T22:00:00Z")) }) // P3 -> no P1 candidate
         val cancelled = mutableListOf<Long>()
-        val control = controlOver(listOf(SonarrCommand(7, "SeriesSearch", "started", null)), cancelled)
+        val control = controlOver(listOf(SonarrCommand(7, "SeriesSearch", "queued", null)), cancelled)
         val fired = runFastP1Sweep(
             sonarr = fake, db = freshDb(),
             priorityForSeriesFn = { PriorityResult(3, "P3", "") },

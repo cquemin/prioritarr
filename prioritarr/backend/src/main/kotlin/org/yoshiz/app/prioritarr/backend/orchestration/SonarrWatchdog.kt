@@ -47,7 +47,7 @@ class SonarrWatchdog(
             WatchdogAction.NONE -> JobOutcome(summary = decision.reason, noop = true)
 
             WatchdogAction.APP_RESTART -> {
-                val ids = stuck.joinToString(",") { it.id.toString() }
+                val ids = stuck.joinToString(",") { "${it.id} ${it.name} \"${it.message.orEmpty()}\"" }
                 if (dryRun()) {
                     logger.info("sonarr-watchdog: would {} (stuck commands={}) [DRY RUN]", decision.reason, ids)
                 } else {

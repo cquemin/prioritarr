@@ -93,6 +93,41 @@ class HealthMonitorTest {
         assertNotNull(trakt.last_ok)
     }
 
+    @Test
+    fun sonarr_is_flagged_when_rss_sync_has_been_queued_too_long() = runTest {
+        val db = freshDb()
+        val now = Instant.parse("2026-09-23T23:30:00Z")
+        val http = mockedClient { url ->
+            if (url.contains("/api/v3/command")) HttpStatusCode.OK to """[
+                {"id":1,"name":"RssSync","status":"queued","queued":"2026-09-23T03:04:00Z"},
+                {"id":2,"name":"SeriesSearch","status":"started","queued":"2026-09-23T02:53:00Z","started":"2026-09-23T22:55:00Z"}
+            ]"""
+            else HttpStatusCode.OK to "{}"
+        }
+        val monitor = HealthMonitor(db, { fullySetSettings() }, http, now = { now })
+
+        monitor.probeAll()
+
+        val sonarr = db.listProviderHealth().single { it.provider == "sonarr" }
+        assertEquals("unreachable", sonarr.status)
+        assertEquals(true, sonarr.detail?.contains("RSS sync has been queued for 1226 min"))
+    }
+
+    @Test
+    fun sonarr_stays_ok_when_rss_sync_is_only_briefly_queued() = runTest {
+        val db = freshDb()
+        val now = Instant.parse("2026-09-23T23:30:00Z")
+        val http = mockedClient { url ->
+            if (url.contains("/api/v3/command")) HttpStatusCode.OK to """[{"id":1,"name":"RssSync","status":"queued","queued":"2026-09-23T23:20:00Z"}]"""
+            else HttpStatusCode.OK to "{}"
+        }
+        val monitor = HealthMonitor(db, { fullySetSettings() }, http, now = { now })
+
+        monitor.probeAll()
+
+        assertEquals("ok", db.listProviderHealth().single { it.provider == "sonarr" }.status)
+    }
+
     private fun mockedClient(handler: (urlString: String) -> Pair<HttpStatusCode, String>): HttpClient {
         val engine = MockEngine { req ->
             val (status, body) = handler(req.url.toString())
