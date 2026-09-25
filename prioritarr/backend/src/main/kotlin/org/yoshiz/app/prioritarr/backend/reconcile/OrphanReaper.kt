@@ -22,6 +22,17 @@ import kotlin.io.path.fileSize
 import kotlin.io.path.name
 import kotlin.streams.toList
 
+/** How often an unchanged "keep" decision is re-written to audit_log (see OrphanReaper.keepLogged). */
+internal val KEEP_RELOG_INTERVAL: java.time.Duration = java.time.Duration.ofHours(24)
+
+/**
+ * Whether a "keep" decision should be written to audit_log: a file seen
+ * for the first time, a changed reason, or [KEEP_RELOG_INTERVAL] since
+ * the last write. [last] is (reason, writtenAt) or null.
+ */
+internal fun shouldPersistKeep(last: Pair<String, java.time.Instant>?, reason: String, now: java.time.Instant): Boolean =
+    last == null || last.first != reason || !now.isBefore(last.second.plus(KEEP_RELOG_INTERVAL))
+
 /**
  * Sweeps download folders for files that don't belong. Per orphan,
  * picks one of three actions:
@@ -72,8 +83,21 @@ class OrphanReaper(
      * keeping the active copies or else the newest one. Live-read.
      */
     private val dedupeCopies: () -> Boolean = { false },
+    private val now: () -> java.time.Instant = { java.time.Instant.now() },
 ) {
     private val logger = LoggerFactory.getLogger(OrphanReaper::class.java)
+
+    /**
+     * path -> (reason, when it was last written to audit_log) for "keep"
+     * decisions. A kept file is re-decided on every sweep, and writing
+     * each one every time put ~3.6M identical orphan_reaper_keep rows
+     * into audit_log (80% of the table). Now a keep is persisted when
+     * the file is new, its reason changed, or [KEEP_RELOG_INTERVAL] has
+     * passed — often enough that the Orphans panel (latest 500
+     * orphan_reaper_* rows) still lists everything currently kept.
+     * In-memory: a restart just re-logs each kept file once.
+     */
+    private val keepLogged = java.util.concurrent.ConcurrentHashMap<String, Pair<String, java.time.Instant>>()
 
     /**
      * True iff [path] is under one of the configured cleanup roots.
@@ -280,7 +304,12 @@ class OrphanReaper(
     private fun keepAction(entry: Path, size: Long, reason: String, report: OrphanReport) {
         report.kept++
         report.keptBytes += size
-        audit(report, "orphan_reaper_keep", entry, size, reason)
+        val key = entry.toString()
+        val t = now()
+        val last = keepLogged[key]
+        val persist = shouldPersistKeep(last, reason, t)
+        if (persist) keepLogged[key] = reason to t
+        audit(report, "orphan_reaper_keep", entry, size, reason, persist = persist)
     }
 
     /**
@@ -450,6 +479,8 @@ class OrphanReaper(
         entry: Path,
         size: Long,
         reason: String,
+        /** false = report only (the sweep's response), no audit_log row. */
+        persist: Boolean = true,
     ) {
         // mtime = "when did this file's bytes last change" — close
         // enough to "download date" for the operator's review use case.
@@ -466,6 +497,7 @@ class OrphanReaper(
             mtimeIso = mtimeIso,
             folder = folder,
         )
+        if (!persist) return
         try {
             val safePath = jsonString(entry.toString())
             val safeReason = jsonString(reason)

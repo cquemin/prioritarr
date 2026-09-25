@@ -353,7 +353,9 @@ class Database(dbPath: String) {
         since: String? = null,
         limit: Long = 10_000,
     ): List<org.yoshiz.app.prioritarr.backend.schemas.AuditEntry> =
-        q.listAuditFiltered(seriesId, action, since, limit)
+        // Index-friendly path for the series detail page (see Schema.sq).
+        (if (seriesId != null && action == null) q.listAuditForSeries(seriesId, since, limit)
+        else q.listAuditFiltered(seriesId, action, since, limit))
             .executeAsList()
             .map { row ->
                 org.yoshiz.app.prioritarr.backend.schemas.AuditEntry(

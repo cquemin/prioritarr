@@ -146,6 +146,17 @@ export const JOBS: ReadonlyArray<JobMeta> = [
     // description above for transparency.
   },
   {
+    id: 'audit-prune',
+    name: 'Audit log prune',
+    icon: <Activity size={18} />,
+    trigger: 'auto',
+    short: 'Drop audit entries older than 90 days.',
+    description:
+      'Once a day, deletes audit_log rows older than 90 days and expired webhook-dedupe keys. Runs 10 minutes after startup, then daily.',
+    why:
+      'Without it the audit log grew without bound (4.5 million rows, 1.5 GB by September 2026), and reading it locked the database for minutes at a time: API calls, the heartbeat and every scheduled job failed with "database is locked".',
+  },
+  {
     id: 'tdarr-plex-pause',
     name: 'Tdarr pause (Plex-aware)',
     icon: <Pause size={18} />,

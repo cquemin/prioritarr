@@ -104,6 +104,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details TEXT
 );
 
+-- audit_log had no indexes: every read scanned + sorted the whole table
+-- (4.5M rows / 1.5 GB by 2026-09), and in rollback-journal mode that
+-- read blocked every writer for minutes (SQLITE_BUSY everywhere, each
+-- time a series page was opened). ts serves the newest-first listings;
+-- (series_id, ts) serves the per-series "recent actions" list.
+CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(ts);
+CREATE INDEX IF NOT EXISTS idx_audit_log_series_ts ON audit_log(series_id, ts);
+
 CREATE TABLE IF NOT EXISTS heartbeat (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     ts TEXT NOT NULL
@@ -425,6 +433,16 @@ listAuditFiltered:
 SELECT * FROM audit_log
 WHERE (:seriesId IS NULL OR series_id = :seriesId)
   AND (:action IS NULL OR action = :action)
+  AND (:since IS NULL OR ts >= :since)
+ORDER BY ts DESC
+LIMIT :lim;
+
+-- Per-series newest-first. A separate query (not listAuditFiltered with
+-- seriesId set) because "(:seriesId IS NULL OR series_id = :seriesId)"
+-- stops SQLite from using idx_audit_log_series_ts.
+listAuditForSeries:
+SELECT * FROM audit_log
+WHERE series_id = :seriesId
   AND (:since IS NULL OR ts >= :since)
 ORDER BY ts DESC
 LIMIT :lim;

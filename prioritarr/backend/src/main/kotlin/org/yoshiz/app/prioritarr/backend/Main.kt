@@ -970,6 +970,20 @@ fun main() {
                 },
             ))
             add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
+                id = JobId.AUDIT_PRUNE,
+                // Database.prune() (90-day audit retention + 24h dedupe
+                // window) existed but nothing ever called it: audit_log
+                // grew to 4.5M rows / 1.5 GB and its unindexed reads
+                // locked the whole DB for minutes. Daily is plenty.
+                cadenceMinutes = { 24L * 60L },
+                weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
+                firstRunDelayMinutes = 10,
+                run = {
+                    db.prune()
+                    org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(summary = "pruned audit_log (90 d) + dedupe (24 h)")
+                },
+            ))
+            add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
                 id = JobId.ORPHAN_REAPER,
                 cadenceMinutes = { liveSettings(db, settings).orphanReaperIntervalMinutes.toLong() },
                 // Skip if the path list is empty — operator's way of

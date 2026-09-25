@@ -89,4 +89,26 @@ class DatabaseTest {
         }
         assertEquals(1L, rows)
     }
+
+    @Test
+    fun `series audit is filtered, newest first, and uses the series index`() {
+        val path = createTempFile("prioritarr-test-", ".db").toAbsolutePath().toString()
+        val db = Database(path)
+        db.appendAudit(action = "priority_set", seriesId = 1, client = null, clientId = null, details = null)
+        db.appendAudit(action = "priority_set", seriesId = 2, client = null, clientId = null, details = null)
+        Thread.sleep(5) // distinct ts
+        db.appendAudit(action = "ongrab", seriesId = 1, client = null, clientId = null, details = null)
+
+        val rows = db.listAudit(seriesId = 1, limit = 10)
+        assertEquals(listOf("ongrab", "priority_set"), rows.map { it.action })
+
+        // The regression that locked the DB: a full scan + sort of audit_log.
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$path").use { c ->
+            val plan = c.createStatement().executeQuery(
+                "EXPLAIN QUERY PLAN SELECT * FROM audit_log WHERE series_id = 1 ORDER BY ts DESC LIMIT 10",
+            ).use { rs -> buildList { while (rs.next()) add(rs.getString("detail")) } }.joinToString(" | ")
+            assertTrue("idx_audit_log_series_ts" in plan, plan)
+            assertFalse("TEMP B-TREE" in plan, "should not sort in memory: $plan")
+        }
+    }
 }
