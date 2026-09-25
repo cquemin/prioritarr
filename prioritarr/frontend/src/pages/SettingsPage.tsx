@@ -55,6 +55,7 @@ import {
 import { PRIORITY_CLASS, PRIORITY_LABELS, priorityLabel } from '../lib/priority'
 import { useAuth } from '../hooks/useAuth'
 import { SyncDirectionSelect } from '../components/SyncDirectionSelect'
+import { formatDate, formatDateTime } from '../lib/time'
 
 // Single source of truth for the editable threshold fields so the form
 // and the sandbox know the same set of knobs, labels, and step sizes.
@@ -1067,7 +1068,7 @@ function RunStatusDot({ run }: { run?: import('../hooks/queries').JobRun }) {
     run.status === 'error' ? 'bg-red-500' :
     'bg-zinc-500'
   const tooltip = [
-    `${run.status === 'error' ? 'Failed' : run.status === 'noop' ? 'Skipped' : 'Ran'} at ${run.startedAt.replace('T', ' ').slice(0, 19)}`,
+    `${run.status === 'error' ? 'Failed' : run.status === 'noop' ? 'Skipped' : 'Ran'} at ${formatDateTime(run.startedAt)}`,
     run.summary && `· ${run.summary}`,
     run.errorMessage && `· ${run.errorMessage}`,
     `· ${formatDuration(run.durationMs)}`,
@@ -1322,7 +1323,7 @@ function RecentRunsCard({ jobId }: { jobId: string }) {
               title={r.errorMessage ?? r.summary ?? ''}
             >
               <RunStatusDot run={r} />
-              <span className="opacity-80">{r.startedAt.replace('T', ' ').slice(0, 19)}</span>
+              <span className="opacity-80">{formatDateTime(r.startedAt)}</span>
               <span className="opacity-70 truncate">
                 {r.errorMessage ?? r.summary ?? <span className="opacity-40">—</span>}
               </span>
@@ -1993,8 +1994,8 @@ function OrphanReaperPanel() {
             Needs review ({kept.length}{kept.length > 0 && ` · ${hr(kept.reduce((a, r) => a + (r.details?.size_bytes ?? 0), 0))}`})
           </h3>
           <div className="text-xs opacity-60">
-            {lastImport && <>last import: {lastImport.ts.slice(0, 19)} · </>}
-            {lastDelete && <>last delete: {lastDelete.ts.slice(0, 19)}</>}
+            {lastImport && <>last import: {formatDateTime(lastImport.ts)} · </>}
+            {lastDelete && <>last delete: {formatDateTime(lastDelete.ts)}</>}
           </div>
         </div>
         {orphans.isLoading ? (
@@ -2127,7 +2128,7 @@ function KeptOrphanRow({
         <td className="px-2 py-1.5 font-mono break-all" title={display}>{displayName}</td>
         <td className="px-2 py-1.5 opacity-80 font-mono">{folder || '—'}</td>
         <td className="px-2 py-1.5 text-right opacity-80">{hr(size)}</td>
-        <td className="px-2 py-1.5 opacity-70 font-mono">{mtime?.slice(0, 19) ?? '—'}</td>
+        <td className="px-2 py-1.5 opacity-70 font-mono">{formatDateTime(mtime)}</td>
         <td className="px-2 py-1.5 text-amber-400/90">
           {latestProbe ? (
             <span className={latestProbe.canImport ? 'text-green-400' : ''}>
@@ -2658,7 +2659,7 @@ function NewArrivalPanel() {
         <div className="flex flex-col text-xs space-y-1">
           <span className="opacity-80">Activation window</span>
           <div className="bg-surface-0 border border-surface-3 rounded px-2 py-1 font-mono text-sm">
-            {draft.activatedAt ? new Date(draft.activatedAt).toLocaleString() : 'not set'}
+            {draft.activatedAt ? formatDateTime(draft.activatedAt) : 'not set'}
           </div>
           <span className="opacity-50">
             Series added before this are never boosted. This is what stops your
@@ -3021,7 +3022,7 @@ function TraktAuthPanel() {
                 <span>Access token:</span>
                 <span>
                   expires {daysToExpiry !== null && daysToExpiry >= 0 ? `in ${daysToExpiry} day${daysToExpiry === 1 ? '' : 's'}` : 'soon'}
-                  <span className="opacity-60 font-mono ml-2">{expiresAt.toISOString().slice(0, 10)}</span>
+                  <span className="opacity-60 font-mono ml-2">{formatDate(expiresAt)}</span>
                 </span>
                 <span>Refresh token:</span>
                 <span>rotates with the access token (same ~90-day window)</span>

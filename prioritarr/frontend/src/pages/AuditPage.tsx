@@ -12,6 +12,7 @@ import { RowDrawer } from '../components/RowDrawer'
 import { TableSkeleton } from '../components/Skeleton'
 import { useAudit } from '../hooks/queries'
 import { humanize } from '../lib/humanize'
+import { formatDateTime } from '../lib/time'
 
 interface AuditRow {
   id: number
@@ -47,7 +48,7 @@ export function AuditPage() {
       header: 'Timestamp',
       cell: ({ row }) => (
         <span className="font-mono text-xs opacity-80">
-          {row.original.ts.slice(0, 19)}
+          {formatDateTime(row.original.ts)}
         </span>
       ),
       meta: { filter: { type: 'date-range' } },
@@ -137,7 +138,7 @@ export function AuditPage() {
           isOpen
           onClose={() => setOpenRow(null)}
           title={humanize(openRow.action)}
-          subtitle={`#${openRow.id} · ${openRow.ts.slice(0, 19)}`}
+          subtitle={`#${openRow.id} · ${formatDateTime(openRow.ts)}`}
         >
           <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
             <span className="text-text-muted">Timestamp</span>

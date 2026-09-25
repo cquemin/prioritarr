@@ -27,6 +27,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, ChevronsLef
 import { useEffect, useMemo, useState } from 'react'
 
 import { humanize } from '../lib/humanize'
+import { formatDate } from '../lib/time'
 
 /**
  * Per-column filter UX. Stash on `meta.filter`:
@@ -421,16 +422,16 @@ function DateRangeFilter<T>({ column }: { column: Column<T, unknown> }) {
 }
 
 /**
- * Inclusive [from, to] date filter. Compares the column value as an
- * ISO string against the YYYY-MM-DD bounds; lexicographic compare works
- * for ISO strings, so no Date parsing required.
+ * Inclusive [from, to] date filter. Compares the value's *local* calendar
+ * date (what the cell displays, see lib/time) against the YYYY-MM-DD
+ * bounds; YYYY-MM-DD strings compare correctly lexicographically.
  */
 function dateRangeFilterFn<T>(row: Row<T>, columnId: string, filterValue: unknown): boolean {
   const range = filterValue as { from?: string; to?: string } | undefined
   if (!range || (!range.from && !range.to)) return true
   const raw = row.getValue(columnId)
   if (raw == null) return false
-  const iso = String(raw).slice(0, 10)  // YYYY-MM-DD
+  const iso = formatDate(String(raw))  // local YYYY-MM-DD
   if (range.from && iso < range.from) return false
   if (range.to && iso > range.to) return false
   return true

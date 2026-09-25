@@ -37,6 +37,7 @@ import {
 } from '../hooks/queries'
 import { navigate, useRoute } from '../hooks/useHashRoute'
 import { isNewArrivalReason, PRIORITY_CLASS, PRIORITY_LABELS, priorityLabel } from '../lib/priority'
+import { formatDate, formatDateTime } from '../lib/time'
 
 interface SeriesRow {
   id: number
@@ -230,7 +231,7 @@ export function SeriesPage() {
       meta: { cellClassName: 'hidden lg:table-cell w-[1%] whitespace-nowrap' },
       cell: ({ row }) => (
         <span className="opacity-70 text-xs">
-          {row.original.computedAt?.slice(0, 19) ?? '—'}
+          {formatDateTime(row.original.computedAt)}
         </span>
       ),
     },
@@ -557,7 +558,7 @@ function SeriesDetailDrawer({
       )}
 
       <DetailField label="Cache expires">
-        <span className="opacity-80 text-xs">{d?.cacheExpiresAt?.slice(0, 19) ?? '—'}</span>
+        <span className="opacity-80 text-xs">{formatDateTime(d?.cacheExpiresAt)}</span>
       </DetailField>
 
       {/* Below this line is data that only arrives from the detail
@@ -617,7 +618,7 @@ function SeriesDetailDrawer({
           <ul className="text-xs space-y-1 opacity-80">
             {d.recentAudit.slice(0, 10).map((a: any) => (
               <li key={a.id} className="font-mono">
-                {a.ts.slice(0, 19)} · {a.action}
+                {formatDateTime(a.ts)} · {a.action}
                 {a.client && <span className="opacity-60"> · {a.client}/{a.clientId?.slice(0, 10)}</span>}
               </li>
             ))}
@@ -750,9 +751,9 @@ function DownloadCard({
         <span className="text-text-muted">Client state</span>
         <span className="font-mono">{dl.liveState ?? 'unknown'}</span>
         <span className="text-text-muted">First seen</span>
-        <span className="font-mono">{dl.firstSeenAt.slice(0, 19)}</span>
+        <span className="font-mono">{formatDateTime(dl.firstSeenAt)}</span>
         <span className="text-text-muted">Last reconciled</span>
-        <span className="font-mono">{dl.lastReconciledAt.slice(0, 19)}</span>
+        <span className="font-mono">{formatDateTime(dl.lastReconciledAt)}</span>
       </div>
       <div className="flex flex-wrap gap-1 text-xs">
         {(['pause', 'resume', 'boost', 'demote'] as const).map((a) => (
@@ -808,7 +809,7 @@ function DownloadCard({
                       : 'opacity-90'
                   }`}
                 >
-                  <span className="opacity-60">{e.ts.slice(0, 19)} · {e.source}</span>
+                  <span className="opacity-60">{formatDateTime(e.ts)} · {e.source}</span>
                   <span className="mx-1 opacity-40">·</span>
                   {e.message}
                 </li>
@@ -840,8 +841,8 @@ function NextWantedCard({ wanted }: { wanted: WantedEpisodeDto }) {
       <span className={`text-xs ${inPast ? 'text-amber-400' : 'text-green-400'}`}>
         {aired
           ? inPast
-            ? `aired ${aired.toISOString().slice(0, 10)} · waiting for grab`
-            : `airs ${aired.toISOString().slice(0, 10)}`
+            ? `aired ${formatDate(aired)} · waiting for grab`
+            : `airs ${formatDate(aired)}`
           : 'air date unknown'}
       </span>
     </div>
@@ -991,7 +992,7 @@ function WatchStatusTable({ data, loading }: { data: ProviderWatchStatus[] | nul
             ) : (
               <span className="text-amber-400" title={s.errorMessage ?? 'provider unavailable'}>unavailable</span>
             )}
-            <span className="opacity-70 font-mono">{s.lastWatchedAt?.slice(0, 10) ?? '—'}</span>
+            <span className="opacity-70 font-mono">{formatDate(s.lastWatchedAt)}</span>
           </React.Fragment>
         ))}
       </div>
