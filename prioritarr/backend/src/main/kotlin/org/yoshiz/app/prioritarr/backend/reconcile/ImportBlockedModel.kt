@@ -56,6 +56,14 @@ private fun JsonObject.long(key: String): Long? = (this[key] as? kotlinx.seriali
  */
 const val MATCHED_BY_ID_MESSAGE = "matched to series by ID"
 
+/**
+ * Sonarr's warning when a finished download contains an executable
+ * ("Caution: Found executable file with extension: '.exe'"). Real episode
+ * releases never do: this is the fake-release pattern where the payload is
+ * e.g. "[SubsPlease] Show - 14 (1080p).mkv.exe".
+ */
+const val EXECUTABLE_FILE_MESSAGE = "Found executable file"
+
 /** One download in Sonarr's queue (Sonarr emits one queue record per episode). */
 data class BlockedDownload(
     val downloadId: String,
@@ -68,8 +76,12 @@ data class BlockedDownload(
     val messages: List<String>,
 ) {
     val matchedById: Boolean
-        get() = trackedState.equals("importBlocked", ignoreCase = true) &&
+        get() = !malicious && trackedState.equals("importBlocked", ignoreCase = true) &&
             messages.any { it.contains(MATCHED_BY_ID_MESSAGE, ignoreCase = true) }
+
+    /** Contains an executable: a fake/malware release, never imported. Any tracked state. */
+    val malicious: Boolean
+        get() = messages.any { it.contains(EXECUTABLE_FILE_MESSAGE, ignoreCase = true) }
 }
 
 /** One file from Sonarr's `GET /manualimport?downloadId=…` probe. */

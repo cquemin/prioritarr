@@ -26,6 +26,14 @@ private val logger = LoggerFactory.getLogger("ImportBlockedResolver")
  * file, then remove the remaining copies from Sonarr's queue and the download
  * client *without* blocklisting. An import that doesn't land is marked failed
  * for [failedRetryHours] and the next copy is tried.
+ *
+ * Also rejects [BlockedDownload.malicious] downloads. Observed 2026-09-27: a
+ * LimeTorrents release titled "Mushoku Tensei S3 - 14 (1080p) [EC778232]",
+ * grabbed two days before the episode aired, was "[SubsPlease] … .mkv.exe".
+ * Sonarr refused the import but kept it in its queue, so the episode counted
+ * as downloading and the real release was never searched for — a P1 sat
+ * missing. [rejectMalicious] removes it from the client, blocklists it and
+ * lets Sonarr search for a replacement.
  */
 class ImportBlockedResolver(
     private val listQueue: suspend () -> List<BlockedDownload>,
@@ -33,6 +41,8 @@ class ImportBlockedResolver(
     private val probe: suspend (downloadId: String) -> List<ImportProbeItem>,
     private val manualImport: suspend (downloadId: String) -> Unit,
     private val removeFromQueue: suspend (queueId: Long) -> Unit,
+    /** Remove from queue + client, blocklist, and let Sonarr re-search. */
+    private val rejectMalicious: suspend (queueId: Long) -> Unit,
     private val audit: (action: String, download: BlockedDownload, detail: String) -> Unit,
     private val now: () -> Instant,
     private val importWaitMinutes: () -> Int,
@@ -51,11 +61,17 @@ class ImportBlockedResolver(
             logger.warn("import-blocked: queue fetch failed: {}", e.message)
             return JobOutcome(summary = "sonarr queue unavailable: ${e.message}", noop = true)
         }
+        val dry = dryRun()
+        val rejected = rejectMaliciousDownloads(downloads.filter { it.malicious }, dry)
+
         val eligible = downloads.filter { it.matchedById }
         failedAt.entries.removeIf { tick.isAfter(it.value.plusSeconds(failedRetryHours * 3600)) }
         // Forget pending imports that left the queue (imported, or removed by someone else).
         pendingSince.keys.retainAll(eligible.map { it.downloadId }.toSet())
-        if (eligible.isEmpty()) return JobOutcome(summary = "no matched-by-id import blocks", noop = true)
+        if (eligible.isEmpty()) {
+            if (rejected == 0) return JobOutcome(summary = "no matched-by-id import blocks", noop = true)
+            return JobOutcome(summary = "blocked=0 maliciousRejected=$rejected" + if (dry) " (dry run)" else "", noop = false)
+        }
 
         val withFile = episodesWithFile(eligible.flatMap { it.episodeIds }.toSet())
 
@@ -72,7 +88,6 @@ class ImportBlockedResolver(
         }
 
         val plan = planImportBlocked(eligible, withFile, pendingSince, failedAt.keys, tick, wait, maxImportsPerSweep())
-        val dry = dryRun()
         var imported = 0
         var skipped = 0
         var removed = 0
@@ -131,8 +146,41 @@ class ImportBlockedResolver(
         }
 
         val summary = "blocked=${eligible.size} imported=$imported skipped=$skipped duplicatesRemoved=$removed" +
+            (if (rejected > 0) " maliciousRejected=$rejected" else "") +
             if (dry) " (dry run)" else ""
-        if (imported + removed + skipped > 0) logger.info("import-blocked: {}", summary)
-        return JobOutcome(summary = summary, noop = imported + removed + skipped == 0)
+        val acted = imported + removed + skipped + rejected
+        if (acted > 0) logger.info("import-blocked: {}", summary)
+        return JobOutcome(summary = summary, noop = acted == 0)
+    }
+
+    /**
+     * One call per download: Sonarr removes and blocklists the whole tracked
+     * download from any one of its per-episode queue records. Falls through
+     * to the next record only if a call fails.
+     */
+    private suspend fun rejectMaliciousDownloads(malicious: List<BlockedDownload>, dry: Boolean): Int {
+        var rejected = 0
+        for (d in malicious) {
+            if (dry) {
+                logger.warn("import-blocked: would reject executable release {} [DRY RUN]", d.title)
+                rejected++
+                continue
+            }
+            val ok = d.queueIds.any { qid ->
+                try {
+                    rejectMalicious(qid)
+                    true
+                } catch (e: Exception) {
+                    logger.warn("import-blocked: rejecting queue item {} ({}) failed: {}", qid, d.title, e.message)
+                    false
+                }
+            }
+            if (ok) {
+                rejected++
+                logger.warn("import-blocked: rejected executable release {} (series {}); blocklisted, Sonarr will re-search", d.title, d.seriesId)
+                audit("import_blocked_reject_malicious", d, d.messages.firstOrNull { it.contains(EXECUTABLE_FILE_MESSAGE, ignoreCase = true) }.orEmpty())
+            }
+        }
+        return rejected
     }
 }

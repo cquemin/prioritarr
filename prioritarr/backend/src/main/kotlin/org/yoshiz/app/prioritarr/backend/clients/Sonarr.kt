@@ -171,11 +171,12 @@ open class SonarrClient(
         queueId: Long,
         removeFromClient: Boolean = false,
         blocklist: Boolean = true,
+        skipRedownload: Boolean = true,
     ): JsonElement =
         delete("/api/v3/queue/$queueId", mapOf(
             "removeFromClient" to removeFromClient.toString(),
             "blocklist" to blocklist.toString(),
-            "skipRedownload" to "true",
+            "skipRedownload" to skipRedownload.toString(),
         ))
 
     /**

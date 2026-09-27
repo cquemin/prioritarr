@@ -643,6 +643,7 @@ fun main() {
             sonarr.triggerManualImportForDownload(id, items)
         },
         removeFromQueue = { qid -> sonarr.removeQueueEntry(qid, removeFromClient = true, blocklist = false) },
+        rejectMalicious = { qid -> sonarr.removeQueueEntry(qid, removeFromClient = true, blocklist = true, skipRedownload = false) },
         audit = { action, d, detail ->
             db.appendAudit(
                 action = action,

@@ -20,6 +20,7 @@ class ImportBlockedResolverTest {
         val filed = mutableSetOf<Long>()
         val imported = mutableListOf<String>()
         val removedQueueIds = mutableListOf<Long>()
+        val rejectedQueueIds = mutableListOf<Long>()
         val audits = mutableListOf<String>()
         var probeResult: (BlockedDownload) -> List<ImportProbeItem> = { d -> listOf(ImportProbeItem("/dl/${d.downloadId}.mkv", d.seriesId, d.episodeIds, emptyList())) }
         var importLands = true
@@ -39,6 +40,10 @@ class ImportBlockedResolverTest {
         },
         removeFromQueue = { qid ->
             fake.removedQueueIds += qid
+            fake.queue.removeIf { qid in it.queueIds }
+        },
+        rejectMalicious = { qid ->
+            fake.rejectedQueueIds += qid
             fake.queue.removeIf { qid in it.queueIds }
         },
         audit = { action, _, _ -> fake.audits += action },
@@ -104,5 +109,45 @@ class ImportBlockedResolverTest {
         val out = resolver(fake, { t0 }).sweep()
         assertTrue(out.noop)
         assertTrue(fake.imported.isEmpty())
+    }
+
+    private val exeMsg = "Caution: Found executable file with extension: '.exe'"
+    private fun fakeRelease(id: String, eps: List<Long>) = BlockedDownload(
+        downloadId = id, title = "Mushoku Tensei S3 - 14 (1080p) [EC778232]", seriesId = 223,
+        episodeIds = eps.toSet(), queueIds = eps.map { "$id-$it".hashCode().toLong() },
+        added = t0, trackedState = "importPending", messages = listOf(exeMsg),
+    )
+
+    @Test fun executable_release_is_blocklisted_and_removed() = runTest {
+        val fake = Fake(mutableListOf(fakeRelease("evil", listOf(44782))))
+        val out = resolver(fake, { t0 }).sweep()
+        assertEquals(1, fake.rejectedQueueIds.size)
+        assertTrue(fake.queue.isEmpty())
+        assertTrue(fake.imported.isEmpty())
+        assertEquals(listOf("import_blocked_reject_malicious"), fake.audits)
+        assertTrue(out.summary!!.contains("maliciousRejected=1"))
+        assertTrue(!out.noop)
+    }
+
+    @Test fun executable_multi_episode_release_is_rejected_once() = runTest {
+        val fake = Fake(mutableListOf(fakeRelease("evil", listOf(1, 2, 3))))
+        resolver(fake, { t0 }).sweep()
+        // Sonarr blocklists the whole download from any one of its queue records.
+        assertEquals(1, fake.rejectedQueueIds.size)
+    }
+
+    @Test fun executable_release_is_left_alone_in_dry_run() = runTest {
+        val fake = Fake(mutableListOf(fakeRelease("evil", listOf(44782))))
+        val out = resolver(fake, { t0 }, dryRun = true).sweep()
+        assertTrue(fake.rejectedQueueIds.isEmpty())
+        assertTrue(out.summary!!.contains("maliciousRejected=1"))
+    }
+
+    @Test fun executable_release_matched_by_id_is_rejected_not_imported() = runTest {
+        val evil = dl("evil", 7, 1).copy(messages = listOf(idMsg, exeMsg))
+        val fake = Fake(mutableListOf(evil))
+        resolver(fake, { t0 }).sweep()
+        assertTrue(fake.imported.isEmpty())
+        assertEquals(1, fake.rejectedQueueIds.size)
     }
 }
