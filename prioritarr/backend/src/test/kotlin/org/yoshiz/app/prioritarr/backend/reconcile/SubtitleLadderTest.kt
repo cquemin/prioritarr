@@ -42,6 +42,7 @@ class SubtitleLadderTest {
         candidates: suspend () -> List<LadderCandidate> = { emptyList() },
         extractEmbedded: suspend (Path) -> Boolean = { false },
         hasEmbedded: suspend (Path) -> Boolean = { false },
+        replaceWithEmbedded: suspend (Path) -> Boolean? = { null },
         bazarr: suspend (Long, Long) -> Boolean = { _, _ -> false },
         whisper: suspend (Path, String?) -> String? = { _, _ -> null },
         plexSessions: suspend () -> Int? = { 0 },
@@ -52,6 +53,7 @@ class SubtitleLadderTest {
         candidates = candidates,
         hasEmbeddedEnglishText = hasEmbedded,
         extractEmbedded = extractEmbedded,
+        replaceWithEmbedded = replaceWithEmbedded,
         triggerBazarr = bazarr,
         whisperTranslate = whisper,
         plexSessions = plexSessions,
@@ -527,4 +529,66 @@ class SubtitleLadderTest {
         Unit
     }
 
+
+    // ---- an existing sidecar does not beat the embedded English track ----
+
+    @Test
+    fun existing_sidecar_is_replaced_by_the_embedded_track_and_recorded_as_r1() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-replace")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val state = mutableMapOf<Long, SavedState>()
+        var replaced = 0
+
+        val l = ladder(
+            replaceWithEmbedded = { replaced++; true },
+            bazarr = { _, _ -> error("must not call bazarr") },
+            whisper = { _, _ -> error("must not call whisper") },
+            state = state,
+        )
+
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertEquals(1, replaced)
+        assertEquals(Rung.R1_EMBEDDED.name, state.getValue(25749L).rung)
+    }
+
+    @Test
+    fun a_sidecar_the_ladder_extracted_itself_is_not_probed_again() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-ours")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val state = mutableMapOf(25749L to SavedState(Rung.R1_EMBEDDED.name, 0, null))
+
+        val l = ladder(replaceWithEmbedded = { error("must not re-extract our own sidecar") }, state = state)
+
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        // Stays R1 so the next sweep still knows the sidecar is ours.
+        assertEquals(Rung.R1_EMBEDDED.name, state.getValue(25749L).rung)
+    }
+
+    @Test
+    fun existing_sidecar_without_an_embedded_track_stays_r0() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-noembed")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val state = mutableMapOf<Long, SavedState>()
+
+        val l = ladder(replaceWithEmbedded = { null }, state = state)
+
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertEquals(Rung.R0_SATISFIED.name, state.getValue(25749L).rung)
+    }
+
+    @Test
+    fun failed_replacement_keeps_the_sidecar_and_does_not_retry_every_sweep() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-replace-fail")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val state = mutableMapOf<Long, SavedState>()
+
+        val l = ladder(replaceWithEmbedded = { false }, state = state)
+
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertEquals(Rung.R1_EMBEDDED.name, state.getValue(25749L).rung)
+    }
 }

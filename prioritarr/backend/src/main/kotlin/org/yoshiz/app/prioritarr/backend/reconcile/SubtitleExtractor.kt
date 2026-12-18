@@ -317,6 +317,70 @@ class SubtitleExtractor(
         }
     }
 
+    /**
+     * Make `<base>.<lang2>.srt` the embedded [lang2] dialogue track, even when
+     * a sidecar is already there.
+     *
+     * An existing sidecar normally wins ([hasSidecar]), which was the bug:
+     * Bazarr downloads within seconds of import, so for 62% of the anime
+     * library the OpenSubtitles file (then shifted by SubSync against a
+     * signs track, 10-60 s off) blocked the frame-exact official track the
+     * release itself carries. When the video has a full (non-forced,
+     * non-signs) text track, its conversion is the only correct sidecar.
+     *
+     * Nothing is lost: the old sidecar moves to `.bak` (or `.bakN` if a
+     * backup exists), a `.<lang2>.hi.srt` alongside is moved aside the same
+     * way, and any failure puts the original back.
+     */
+    suspend fun replaceWithEmbedded(file: Path, lang2: String = "en"): EmbeddedReplace {
+        val dir = file.parent ?: return EmbeddedReplace.FAILED
+        if (knownCorrupt(file)) return EmbeddedReplace.FAILED
+        val streams = try {
+            probe(file)
+        } catch (e: Exception) {
+            logger.warn("sub-extract: replace probe failed for {}: {}", file, e.message)
+            return EmbeddedReplace.FAILED
+        }
+        val full = streams.filter {
+            matchesLang(it, lang2) && it.codecName.lowercase() in TEXT_CODECS &&
+                !isSignsSongs(it.title) && !isForcedTrack(it)
+        }
+        if (full.isEmpty()) return EmbeddedReplace.NO_TRACK
+
+        val target = sidecarTarget(file, lang2)
+        val backup = if (Files.exists(target)) freeBackupPath(target).also { atomicMove(target, it) } else null
+        val report = SubExtractReport()
+        extractOne(file, lang2, selectSubStream(full)!!, report)
+
+        val written = if (Files.exists(target)) runCatching { Files.readString(target) }.getOrNull() else null
+        if (written == null || !isPlausibleSubtitle(written)) {
+            deleteQuiet(target)
+            backup?.let { atomicMove(it, target) }
+            logger.warn("sub-extract: replace failed for {}; original sidecar kept", target)
+            return EmbeddedReplace.FAILED
+        }
+        if (backup != null && runCatching { Files.readString(backup) }.getOrNull() == written) {
+            deleteQuiet(backup)
+            return EmbeddedReplace.UNCHANGED
+        }
+        val hi = dir.resolve("${baseName(file)}.$lang2.hi.srt")
+        if (Files.exists(hi)) runCatching { atomicMove(hi, freeBackupPath(hi)) }
+        logger.info("sub-extract: replaced {} with the embedded {} track (old copy: {})", target, lang2, backup?.fileName)
+        return EmbeddedReplace.REPLACED
+    }
+
+    /** `<p>.bak`, or `<p>.bak1`, `.bak2`… — never an existing file. */
+    private fun freeBackupPath(p: Path): Path {
+        val first = p.resolveSibling("${p.fileName}.bak")
+        if (!Files.exists(first)) return first
+        var n = 1
+        while (true) {
+            val c = p.resolveSibling("${p.fileName}.bak$n")
+            if (!Files.exists(c)) return c
+            n++
+        }
+    }
+
     private fun walkVideos(root: Path): List<Path> =
         Files.walk(root).use { stream ->
             stream.filter { Files.isRegularFile(it) }
@@ -523,9 +587,30 @@ data class SubExtractReport(
 internal fun selectSubStream(candidates: List<SubStream>): SubStream? {
     val dialogue = candidates.filterNot { isSignsSongs(it.title) }
     if (dialogue.isEmpty()) return null
+    // A forced track (flag or title, as Crunchyroll's "Forced" track
+    // is) holds only on-screen text; a full track beats it even when
+    // the forced one is flagged default.
+    val full = dialogue.filterNot { isForcedTrack(it) }
+    full.firstOrNull { it.default }?.let { return it }
+    full.firstOrNull()?.let { return it }
     dialogue.firstOrNull { it.default }?.let { return it }
-    dialogue.firstOrNull { !it.forced }?.let { return it }
     return dialogue.first()
+}
+
+/** Forced = signs-only on-screen text, by disposition or by title. */
+internal fun isForcedTrack(s: SubStream): Boolean =
+    s.forced || s.title?.lowercase()?.contains("forced") == true
+
+/** Result of [SubtitleExtractor.replaceWithEmbedded]. */
+enum class EmbeddedReplace {
+    /** No full embedded dialogue track in that language: nothing to do. */
+    NO_TRACK,
+    /** The sidecar is now the embedded track; the old one is in `.bak`. */
+    REPLACED,
+    /** The sidecar already was the embedded track. */
+    UNCHANGED,
+    /** A track exists but extraction failed; the original sidecar was kept. */
+    FAILED,
 }
 
 /**

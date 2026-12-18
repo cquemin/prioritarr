@@ -90,6 +90,13 @@ class SubtitleLadder(
     private val candidates: suspend () -> List<LadderCandidate>,
     private val hasEmbeddedEnglishText: suspend (Path) -> Boolean,
     private val extractEmbedded: suspend (Path) -> Boolean,
+    /**
+     * Make an EXISTING `<base>.en.srt` the embedded English dialogue
+     * track. null = the file has no such track (keep the sidecar),
+     * true = the sidecar now is that track, false = extraction failed
+     * and the original sidecar was kept.
+     */
+    private val replaceWithEmbedded: suspend (Path) -> Boolean? = { null },
     private val triggerBazarr: suspend (seriesId: Long, episodeId: Long) -> Boolean,
     private val whisperTranslate: suspend (Path, String?) -> String?,
     private val plexSessions: suspend () -> Int?,
@@ -306,7 +313,27 @@ class SubtitleLadder(
         }
 
         if (sidecar == SidecarState.SATISFIED) {
-            return record(candidate, Rung.R0_SATISFIED, LadderOutcome.SATISFIED, prior)
+            // A sidecar is not automatically the right one. When the
+            // release carries its own English dialogue track, a
+            // downloaded or Whisper sidecar is at best a copy of it and
+            // at worst 10-60 s off (Bazarr's SubSync aligned against the
+            // Forced signs track). R1_EMBEDDED marks a sidecar the ladder
+            // extracted itself, so each episode is probed once, not every
+            // sweep - and a failed replace is not retried in a loop.
+            if (prior?.lastRung == Rung.R1_EMBEDDED.name) {
+                return record(candidate, Rung.R1_EMBEDDED, LadderOutcome.SATISFIED, prior)
+            }
+            val replaced = try {
+                replaceWithEmbedded(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn("sub-ladder: replace failed for {}: {}", file, e.message)
+                false
+            }
+            if (replaced == true) report?.let { it.extracted++ }
+            val rung = if (replaced == null) Rung.R0_SATISFIED else Rung.R1_EMBEDDED
+            return record(candidate, rung, LadderOutcome.SATISFIED, prior)
         }
 
         val embedded = try {

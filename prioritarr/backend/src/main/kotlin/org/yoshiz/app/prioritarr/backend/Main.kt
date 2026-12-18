@@ -727,6 +727,13 @@ fun main() {
                     runCatching { java.nio.file.Files.readString(en) }.getOrDefault(""),
                 )
         },
+        replaceWithEmbedded = { path ->
+            when (subtitleExtractor.replaceWithEmbedded(path, "en")) {
+                org.yoshiz.app.prioritarr.backend.reconcile.EmbeddedReplace.NO_TRACK -> null
+                org.yoshiz.app.prioritarr.backend.reconcile.EmbeddedReplace.FAILED -> false
+                else -> true
+            }
+        },
         triggerBazarr = { seriesId, episodeId ->
             bazarrClient.triggerEpisodeSearch(seriesId, episodeId, "en")
         },

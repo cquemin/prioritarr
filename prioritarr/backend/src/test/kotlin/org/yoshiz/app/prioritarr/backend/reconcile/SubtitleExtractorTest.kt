@@ -1106,4 +1106,128 @@ class SubtitleExtractorTest {
         return "%02d:%02d:%02d,%03d".format(h, m, sec, milli)
     }
 
+
+    // ---- replaceWithEmbedded: the embedded English track always wins ----
+
+    private fun cues(n: Int, tag: String): String =
+        (1..n).joinToString("\n\n") { i -> "$i\n${ts(i * 2000)} --> ${ts(i * 2000 + 1000)}\n$tag $i" } + "\n"
+
+    private fun ts(ms: Int): String =
+        "%02d:%02d:%02d,%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+
+    private fun replacer(dir: Path, streams: List<SubStream>, content: String, calls: MutableList<Int> = mutableListOf()) =
+        SubtitleExtractor(
+            paths = { listOf(dir.toString()) },
+            langs = { listOf("en") },
+            maxPerRun = { 1 },
+            probe = { streams },
+            extract = { _, idx, target -> calls += idx; Files.writeString(target, content); true },
+        )
+
+    private val crStreams = listOf(
+        SubStream(0, "ass", "eng", "Forced", default = false, forced = true),
+        SubStream(1, "ass", "eng", null, default = true),
+    )
+
+    @Test fun replace_swaps_a_downloaded_sidecar_for_the_embedded_track_and_keeps_a_backup() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+        val calls = mutableListOf<Int>()
+
+        val r = replacer(dir, crStreams, cues(40, "official"), calls).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertEquals(EmbeddedReplace.REPLACED, r)
+        assertEquals(listOf(1), calls, "the full dialogue track, never the Forced one")
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt")).contains("official"))
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt.bak")).contains("downloaded"))
+    }
+
+    @Test fun replace_moves_a_hearing_impaired_variant_aside_too() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+        touch(dir, "Ep.en.hi.srt", cues(40, "hi"))
+
+        replacer(dir, crStreams, cues(40, "official")).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertFalse(Files.exists(dir.resolve("Ep.en.hi.srt")))
+        assertTrue(Files.exists(dir.resolve("Ep.en.hi.srt.bak")))
+    }
+
+    @Test fun replace_never_overwrites_an_existing_backup() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+        touch(dir, "Ep.en.srt.bak", "older backup")
+
+        replacer(dir, crStreams, cues(40, "official")).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertEquals("older backup", Files.readString(dir.resolve("Ep.en.srt.bak")))
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt.bak1")).contains("downloaded"))
+    }
+
+    @Test fun replace_leaves_no_backup_when_the_sidecar_already_is_the_extraction() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", sanitizeSrt(cues(40, "official")))
+
+        val r = replacer(dir, crStreams, cues(40, "official")).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertEquals(EmbeddedReplace.UNCHANGED, r)
+        assertFalse(Files.exists(dir.resolve("Ep.en.srt.bak")))
+    }
+
+    @Test fun replace_reports_no_track_when_only_forced_or_signs_are_embedded() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+        val calls = mutableListOf<Int>()
+        val streams = listOf(
+            SubStream(0, "ass", "eng", "Forced", forced = true),
+            SubStream(1, "ass", "eng", "Signs & Songs"),
+            SubStream(2, "ass", "fre", null, default = true),
+        )
+
+        val r = replacer(dir, streams, cues(40, "x"), calls).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertEquals(EmbeddedReplace.NO_TRACK, r)
+        assertTrue(calls.isEmpty())
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt")).contains("downloaded"))
+    }
+
+    @Test fun replace_restores_the_original_when_extraction_fails() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+        val failing = SubtitleExtractor(
+            paths = { listOf(dir.toString()) }, langs = { listOf("en") }, maxPerRun = { 1 },
+            probe = { crStreams }, extract = { _, _, _ -> false },
+        )
+
+        assertEquals(EmbeddedReplace.FAILED, failing.replaceWithEmbedded(dir.resolve("Ep.mkv")))
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt")).contains("downloaded"))
+        assertFalse(Files.exists(dir.resolve("Ep.en.srt.bak")))
+    }
+
+    @Test fun replace_restores_the_original_when_the_extraction_is_implausibly_short() = runTest {
+        val dir = tempRoot()
+        touch(dir, "Ep.mkv")
+        touch(dir, "Ep.en.srt", cues(40, "downloaded"))
+
+        val r = replacer(dir, crStreams, cues(3, "title card")).replaceWithEmbedded(dir.resolve("Ep.mkv"))
+
+        assertEquals(EmbeddedReplace.FAILED, r)
+        assertTrue(Files.readString(dir.resolve("Ep.en.srt")).contains("downloaded"))
+    }
+
+    @Test fun select_prefers_a_full_track_over_a_default_forced_one() {
+        val s = selectSubStream(
+            listOf(
+                SubStream(0, "ass", "eng", "Forced", default = true),
+                SubStream(1, "ass", "eng", null),
+            ),
+        )
+        assertEquals(1, s?.index)
+    }
 }
