@@ -9,11 +9,13 @@ Sonarr downloads *everything*. Prioritarr asks the question Sonarr doesn't — *
 ## What prioritarr does
 
 - **Classifies every series into P1–P5** based on your actual watch behaviour across Plex + Tautulli + Trakt.
-- **Enforces those priorities in qBittorrent and SABnzbd** — P1 downloads first, P4/P5 paused while P1 is in flight.
+- **Enforces those priorities in qBittorrent and SABnzbd** — P1 downloads first, P4/P5 paused while P1 is in flight. Optionally bandwidth-aware (only pauses when the line is actually saturated) and season-ordered for P5 backfill.
 - **Runs priority-ordered missing-episode searches** so Sonarr fetches what you'll watch next, not what it sees first.
 - **Detects stale / failed downloads and cleans them up**, re-queuing a fresh search in priority order.
 - **Mirrors watch state between Plex and Trakt** so both sides always agree.
 - **Reaps orphan files in the download folder** — deletes safe ones (already hardlinked into the library), triggers Sonarr to import the ones that were missed, surfaces the rest for manual review with rename / re-probe / delete / import buttons.
+- **Guarantees a plain English `.srt` for every anime episode** so Plex soft-serves subtitles instead of burning them into a transcode — the release's own English track first, then Bazarr, then Whisper.
+- **Self-heals the stack** — watchdogs restart a wedged Sonarr, recover Plex's scanner when new items land with zero streams, and bring qBittorrent back after its VPN restarts; a resolver breaks Sonarr re-grab loops and rejects fake `.exe` releases.
 - **Tdarr coordination** — pauses Tdarr's CPU transcoding while Plex is streaming (for no-GPU hosts) and resumes automatically when idle.
 - **Exposes a live UI** at `/prioritarr` with series list, priority detail drawer, Settings with a what-if preview for threshold tweaks, and the orphan-review table.
 
@@ -80,6 +82,10 @@ flowchart TD
 
 Torrents paused by prioritarr are tracked (`paused_by_us` flag); user-paused torrents are never touched. Automatic resume when higher-priority work finishes.
 
+**Bandwidth-aware pausing** (off while `bandwidth.max_mbps` is 0) — lower bands are only paused when the link is really saturated: utilisation must exceed `utilisation_threshold_pct` of the effective cap, a lower-band torrent that would finish within `eta_buffer_minutes` is left alone, and nothing is paused when P1 is peer-limited (below `p1_min_speed_kbps`), since freeing bandwidth wouldn't help it. The effective cap is the quiet-mode cap when quiet mode is on, the peak-hours cap inside the peak window, else `min(max_mbps, observed peak × 1.1)`. Editable live under Settings.
+
+**P5 season ratchet** (off by default, `p5_ratchet.enabled`) — when bandwidth is contended, P5 backfill works one season at a time: searches target the earliest incomplete season (with a per-season cooldown; after `escalation_threshold` consecutive empty searches a season backs off for `long_cooldown_hours`), and P5 downloads of later seasons wait behind earlier ones. With headroom on the line it steps aside and the broad search/download behaviour applies. Spec: `docs/specs/2026-05-05-p5-backfill-season-ratchet-design.md`.
+
 **SABnzbd** — direct mapping to SAB's native priority bucket:
 
 | Prioritarr | SAB bucket |
@@ -108,26 +114,27 @@ Cadences in the table are the code defaults.
 |-----|---------|--------------|
 | **Priority refresh** | 30 min | Walks every monitored series, recomputes priority, updates cache. |
 | **Queue reconcile** | 15 min | Syncs `managed_downloads` with qBit + SAB state, applies pause-band rules. |
-| **Backfill sweep** | 2 h | Queries Sonarr for missing episodes, triggers up to N searches in P1-first order. |
+| **Backfill sweep** | 2 h | Queries Sonarr for missing episodes, triggers up to N searches in P1-first order. Before each search it checks that backfill holds fewer than 2 of Sonarr's 3 command slots, so P1 searches and RSS sync always have one; queued backfill is cancelled when a priority search needs room. |
 | **P1 fast sweep** | 20 min | Aggressively chases freshly-aired P1 (live-following) episodes from 1 h to 48 h after air, and runs a P1-only fast stall pass. Off when `p1_fast_enabled: false`. |
 | **Cutoff sweep** | 24 h | Same but for cutoff-unmet episodes (upgrade candidates). |
 | **Queue janitor** | 30 min | Detects stalled/failed downloads, removes + blocklists, re-queues search. P1 downloads use a tighter 30-min stuck threshold (vs 48 h) and trip on Sonarr warning/error status. |
-| **Orphan reaper** | 60 min | Sweeps download folders, classifies orphans as delete/import/keep. |
+| **Orphan reaper** | 60 min | Sweeps download folders, classifies orphans as delete/import/keep. A kept file is re-logged only when new, when its reason changes, or once a day. |
+| **Audit prune** | 24 h | Deletes audit-log rows older than `audit.retention_days` (90) and webhook-dedupe keys older than `audit.webhook_dedupe_hours` (24). |
 | **Mapping refresh** | 60 min | Refreshes Sonarr ↔ Plex series mapping (TVDB id / folder path / title fallback). |
 | **Series cache** | 5 min | Local read-model of Sonarr /series for fast UI queries. |
 | **Episode cache** | 60 min | Pulls every monitored episode title into a local table; feeds the global search box. |
-| **Unmonitored reaper** | 30 min | Unmonitors episodes that no longer warrant tracking. |
-| **Watched archiver** | 168 h | Archives fully-watched series so they stop consuming sweep budget. Off by default. |
-| **Trakt unmonitor** | 6 h | Unmonitors series you've dropped on Trakt. Off by default. |
+| **Unmonitored-queue reaper** | 30 min | Cancels and blocklists Sonarr queue entries whose series/season/episode is no longer monitored, so unmonitoring an episode stops its download. |
+| **Watched archiver** | 168 h | Unmonitors, then deletes, *watched* episodes outside the keep window (latest season, or its last `latest_season_max_episodes` when it is long). Unwatched episodes are never touched; a dry-run button lists what it would delete. Off by default. |
+| **Trakt unmonitor** | 6 h | Unmonitors episodes Trakt reports as watched but that Sonarr is still hunting (`hasFile=false`), so backfill stops chasing what you watched elsewhere. Series tagged `prioritarr-no-unmonitor` are skipped. Off by default. |
 | **Trakt token refresh** | 24 h | Proactively refreshes the OAuth token and hot-swaps it into the live client. |
-| **Health monitor** | 5 min | Probes every upstream; feeds the dashboard status banner. Cadence is fixed. |
+| **Health monitor** | 5 min | Probes every upstream; feeds the dashboard status banner. Re-probes every minute while anything is failing so a boot-time outage clears fast. Sonarr counts as unhealthy when an RssSync has been queued over 30 min (it answers its API but isn't grabbing). Cadence is fixed. |
 | **Tdarr pause (Plex-aware)** | 1 min | Pauses Tdarr's global transcoding while any Plex session is active; resumes when idle. Off by default; needs a Tdarr connection. |
-| **Sonarr watchdog** | 5 min | Detects a wedged Sonarr command queue and escalates app-restart ×3 → container restart via a scoped docker-socket-proxy. Off by default. |
+| **Sonarr watchdog** | 5 min | Detects a wedged Sonarr command queue and escalates app-restart ×3 → container restart via a scoped docker-socket-proxy. A command counts as wedged when its progress message hasn't changed for `sonarr_watchdog_stall_minutes` — a long but advancing SeriesSearch is left alone. Off by default. |
 | **Plex watchdog** | 5 min | Probes the newest items in every Plex video library for entries with **zero media streams** (the signature of a dead Plex Media Scanner — new episodes then won't play and show no subtitles). Ladder: analyze+refresh → container restart via the docker-socket-proxy once Plex is idle → cooldown. Off by default; needs a Plex connection. |
-| **qBittorrent watchdog** | 2 min | Pings qBittorrent; after two failed probes starts (exited) or restarts (running, dead VPN namespace) its container via the docker-socket-proxy → cooldown. Re-syncs qBittorrent's listen port to gluetun's forwarded port, and pauses backfill / P1-fast / cutoff searches while qBittorrent is down. Off by default. |
-| **Import-blocked resolver** | 30 min | Imports Sonarr queue items blocked with "release was matched to series by ID" (grab history already names the episodes) after a rejection-free downloadId probe, then removes the leftover copies without blocklisting. Breaks the re-grab loop an unparseable release title causes. Off by default. |
+| **qBittorrent watchdog** | 2 min | Pings qBittorrent; after two failed probes starts (exited) or restarts (running, dead VPN namespace) its container via the docker-socket-proxy → cooldown. Re-syncs qBittorrent's listen port to gluetun's forwarded port, and pauses backfill / P1-fast / cutoff searches while qBittorrent is down. A login failure never triggers a restart (credentials can't be fixed that way), and automatic logins stop after 3 rejections so qBittorrent's 5-strike IP ban is never hit. Off by default. |
+| **Import-blocked resolver** | 30 min | Imports Sonarr queue items blocked with "release was matched to series by ID" (grab history already names the episodes) after a rejection-free downloadId probe, then removes the leftover copies without blocklisting. Breaks the re-grab loop an unparseable release title causes. Items Sonarr flags "Found executable file" (fake `.mkv.exe` releases) are removed, blocklisted and re-searched instead, so a fake never sits in the queue blocking the real episode. Off by default. |
 | **Sub-extract** | 30 min | Turns embedded ASS/SSA tracks into external `.srt` sidecars so Plex soft-serves anime instead of burning subs into a transcode. Walks P1-first, skips files that already have a sidecar. Also fires per-file on Sonarr import. Off by default. |
-| **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → Whisper JP→EN. Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
+| **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → Whisper JP→EN, and replaces a downloaded or Whisper sidecar with the release's own English track when it has one (see [English subtitle coverage](#english-subtitle-coverage)). Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
 
 Every job is wrapped in a supervisor coroutine — a crash in one doesn't kill the others — and is a **singleton**: the scheduler never starts a second run of a job while the first is still in flight, and a job's cadence is measured from when it *finishes*. Long jobs therefore stretch their own interval instead of piling up.
 
@@ -154,16 +161,52 @@ The drawer for each series surfaces a **"Watched on" table** with per-provider e
 ### English subtitle coverage
 
 Plex cannot soft-serve ASS, so an episode whose only English subtitle is
-an embedded ASS track forces a full transcode. The sub-ladder job
-guarantees an external `.en.srt` instead, trying the cheapest source
-first: extract an embedded text track, else ask Bazarr's providers, else
-Whisper the Japanese audio straight to English (`task=translate`, one
-pass). Whisper is CPU-bound and therefore priority-gated, globally
-serialised, and paused while anything is streaming.
+an embedded ASS track forces a full transcode. The sub-extract and
+sub-ladder jobs guarantee an external `.en.srt` instead. The rule, per
+episode:
 
-Bazarr configuration is untouched — `adaptive_searching` stays on and
-continues to govern Bazarr's own scheduled sweep. prioritarr paces only
-the searches it triggers, via `subtitle_ladder_state`.
+1. **The release has a full English text track** (not flagged or titled
+   *Forced*, not signs/songs) → the `.en.srt` is exactly that track,
+   converted to SRT. Nothing is downloaded, translated or re-timed. If a
+   different `.en.srt` is already there (a Bazarr download that landed
+   first, or a Whisper transcript), it is replaced and kept as `.bak`
+   (`.bak1`, `.bak2`… — never overwritten); an `.en.hi.srt` is moved aside
+   the same way. If the extraction fails or yields fewer than 20 cues the
+   original is restored. When a release carries both a *Forced* signs
+   track and a full dialogue track, the full track wins even if *Forced*
+   is the default.
+2. **No usable embedded track** → ask Bazarr's providers.
+3. **Still nothing** → Whisper the Japanese audio straight to English
+   (`task=translate`, one pass). Whisper is CPU-bound and therefore
+   priority-gated (`SUB_LADDER_WHISPER_MAX_PRIORITY`), globally
+   serialised, and paused while anything is streaming.
+
+An episode already settled from its embedded track is not re-probed on
+later sweeps; other satisfied episodes are rechecked every 7 days. Per
+episode state lives in `subtitle_ladder_state`.
+
+prioritarr leaves Bazarr's own configuration alone — `adaptive_searching`
+keeps governing Bazarr's scheduled sweep, and prioritarr paces only the
+searches it triggers. Two Bazarr settings matter for timing, though:
+**Ignore embedded ASS subtitles** should be **off**, so Bazarr counts the
+release's English track and doesn't download over it, and SubSync should
+use **audio as reference** with **the original language** (`force_audio`
++ `use_original_language`). Otherwise ffsubsync aligns a download to the
+first embedded track, often an 8-line *Forced* signs track, and shifts it
+10–60 s.
+
+**One-off repair of an existing library.** The image ships a CLI that
+applies rule 1 to every video that already has an `.en.srt`:
+
+```sh
+docker exec prioritarr java -cp /app/prioritarr.jar \
+  org.yoshiz.app.prioritarr.backend.reconcile.EmbeddedRepairCliKt \
+  [--dry-run] /storage/media/video/anime
+```
+
+It prints one line per replaced or failed file, then a summary
+(`REPLACED` / `UNCHANGED` / `NO_TRACK` / `FAILED`). `--dry-run` only
+reports which files would be replaced.
 
 ---
 
@@ -183,7 +226,8 @@ Classifies every file in the download folders (configurable paths for qBit and S
 - **Global search** — searches series titles *and* monitored episode titles (SQL-side on the local episode cache). Matched episode shown under the title in the results.
 - **Detail drawer** — priority chip, humanised "Why this priority" table, per-source Watched on table, downloads with inline pause/resume/boost/demote/untrack, external deep links (Sonarr / Trakt / Tautulli / Plex / qBit / SAB), recent audit, identifiers. Skeleton while detail endpoint loads.
 - **URLs** — hash-based routing. Every page + drawer has a shareable URL (`…/prioritarr/#/series/123`).
-- **Settings** — editable service URLs + credentials (restart required to take effect on clients), priority thresholds with a live sandbox, cross-source sync, orphan reaper, library-wide search/mapping refresh.
+- **Settings** — editable service URLs + credentials with per-connection Test buttons (restart required to take effect on clients), priority thresholds with a live sandbox, bandwidth caps (peak hours, quiet mode), new-arrival boost, a card per background job, cross-source sync, orphan reaper, library-wide search/mapping refresh.
+- **Times** — every timestamp is shown in the viewer's local time zone.
 
 ---
 
@@ -221,7 +265,7 @@ prioritarr:
     - "8000:8000"
 ```
 
-Webhooks: Sonarr's **On Grab** to `/api/sonarr/on-grab`, Tautulli's **Watched** to `/api/plex-event`. Run in `DRY_RUN=true` first; flip to false when the logs look right.
+Webhooks: Sonarr's webhook (On Grab, On Import, file/series delete, manual interaction) to `/api/sonarr/on-grab`, Tautulli's **Watched** to `/api/plex-event`, and optionally SABnzbd's post-processing notification to `/api/sab/webhook` (`nzo_id`, `status`, `fail_message`) for instant UI updates. Run in `DRY_RUN=true` first; flip to false when the logs look right.
 
 Trakt OAuth: POST `/oauth/device/code` with your client id, visit the returned `verification_url` with the `user_code`, poll `/oauth/device/token` until approved. Paste the `access_token` into env.
 
@@ -319,7 +363,7 @@ Optional: `API_KEY` (locks `/api/v2/*`), `CONFIG_PATH` (YAML seed), `PLEX_URL` +
 - **Corrupt video replacement** — `SUB_EXTRACT_REPLACE_CORRUPT` (sub-extract always skips unreadable containers; this also deletes them via Sonarr and re-searches).
 - **qBittorrent watchdog** — `QBIT_WATCHDOG_ENABLED`, `QBIT_WATCHDOG_PAUSE_SEARCHES` (default true), `QBIT_CONTAINER_NAME` (default `qbittorrent`), `VPN_CONTAINER_NAME` (default `vpn`), `GLUETUN_CONTROL_URL` (e.g. `http://vpn:8000`; gluetun must allow `GET /v1/portforward`); shares `DOCKER_PROXY_URL`.
 - **Sub-extract** — `SUB_EXTRACT_ENABLED`, `SUB_EXTRACT_PATHS`, `SUB_EXTRACT_LANGS`, `SUB_EXTRACT_MAX_PER_RUN`.
-- **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2).
+- **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2), `BAZARR_URL` (default `http://bazarr:6767/bazarr`), `BAZARR_API_KEY` (required for the ladder), `WHISPER_URL` (default `http://whisper:9000`).
 - **Search control** — `CANCEL_BACKFILL_FOR_PRIORITY` (default true).
 - **New-arrival boost** — `NEW_ARRIVAL_BOOST_ENABLED` (default false). The rest of its knobs are YAML/UI-only — see [New-arrival boost](#new-arrival-boost).
 
@@ -397,6 +441,49 @@ intervals:
   sub_ladder_interval_minutes: 30           # sub-ladder cadence
   sub_ladder_max_per_sweep: 5               # episode budget per ladder sweep
   sub_ladder_max_series_per_sweep: 10       # series scanned per ladder sweep
+```
+
+### Other YAML sections
+
+Same file, same precedence (UI override > YAML > code default). Defaults shown.
+
+```yaml
+cache:
+  priority_ttl_minutes: 60
+
+audit:
+  retention_days: 90            # audit-prune job deletes older rows
+  webhook_dedupe_hours: 24
+
+bandwidth:                      # bandwidth-aware pausing; max_mbps 0 = off
+  max_mbps: 0
+  utilisation_threshold_pct: 0.90
+  eta_buffer_minutes: 10        # don't pause a lower-band torrent this close to done
+  p1_min_speed_kbps: 100        # P1 slower than this is peer-limited: pausing won't help
+  peak_hours_start: null        # "HH:MM"
+  peak_hours_end: null
+  peak_hours_max_mbps: null
+  quiet_mode_enabled: false     # manual "I'm streaming / on a call" cap
+  quiet_mode_max_mbps: 100
+
+p5_ratchet:
+  enabled: false
+  search_cooldown_hours: 24
+  long_cooldown_hours: 168      # after escalation_threshold empty searches
+  escalation_threshold: 5
+  include_specials: false
+  bandwidth_threshold_pct: null # falls back to bandwidth.utilisation_threshold_pct
+
+archive:                        # watched archiver
+  watched_enabled: false
+  latest_season_max_episodes: 30
+  interval_hours: 168
+
+trakt_unmonitor:
+  enabled: false
+  interval_hours: 6
+  skip_specials: false
+  protect_tag: prioritarr-no-unmonitor
 ```
 
 ### New-arrival boost
