@@ -85,6 +85,13 @@ enum class Rung {
     /** Ask Bazarr to search its providers. Network only, no CPU. */
     R2_BAZARR,
 
+    /**
+     * Translate the release's own Japanese text track to English (DeepL),
+     * keeping every cue's timing. Ranks above Whisper: the Japanese track
+     * is already timed to the video, audio transcription is not.
+     */
+    R2T_TRANSLATE,
+
     /** Whisper transcribe-translate from the audio. Expensive, gated. */
     R3_WHISPER,
 
@@ -139,6 +146,9 @@ fun nextRung(
     whisperEnabled: Boolean,
     bazarrAlreadyTried: Boolean = false,
     r1AlreadyTried: Boolean = false,
+    hasJapaneseText: Boolean = false,
+    translateEnabled: Boolean = false,
+    translateAlreadyTried: Boolean = false,
 ): Rung {
     if (sidecar == SidecarState.SATISFIED) return Rung.R0_SATISFIED
     // R1 is free, so it runs even when a variant is present — but only
@@ -146,6 +156,7 @@ fun nextRung(
     if (hasEmbeddedEnglishText && !r1AlreadyTried) return Rung.R1_EMBEDDED
     if (sidecar == SidecarState.VARIANT_ONLY) return Rung.R4_EXHAUSTED
     if (!bazarrAlreadyTried) return Rung.R2_BAZARR
+    if (translateEnabled && hasJapaneseText && !translateAlreadyTried) return Rung.R2T_TRANSLATE
     if (whisperEnabled && priority <= whisperMaxPriority) return Rung.R3_WHISPER
     return Rung.R4_EXHAUSTED
 }

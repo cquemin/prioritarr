@@ -332,6 +332,38 @@ class SubtitleExtractor(
      * backup exists), a `.<lang2>.hi.srt` alongside is moved aside the same
      * way, and any failure puts the original back.
      */
+    /**
+     * The release's Japanese dialogue as SRT text, for translation: a
+     * plausible `<base>.ja.srt` / `<base>.jpn.srt` sidecar if one exists,
+     * else the full (not forced, not signs/songs) embedded Japanese text
+     * track, extracted and cleaned the same way English is. Null when
+     * there is none. Writes nothing next to the video.
+     */
+    suspend fun japaneseDialogueSrt(file: Path): String? {
+        val dir = file.parent ?: return null
+        val base = baseName(file)
+        for (suffix in listOf(".ja.srt", ".jpn.srt")) {
+            val p = dir.resolve("$base$suffix")
+            if (Files.exists(p)) {
+                val text = runCatching { Files.readString(p) }.getOrNull()
+                if (text != null && isPlausibleSubtitle(text)) return text
+            }
+        }
+        if (knownCorrupt(file)) return null
+        val full = probe(file).filter {
+            matchesLang(it, "ja") && it.codecName.lowercase() in TEXT_CODECS &&
+                !isSignsSongs(it.title) && !isForcedTrack(it)
+        }
+        val stream = selectSubStream(full) ?: return null
+        val tmp = Files.createTempFile("ja-sub-", ".srt")
+        return try {
+            if (!extract(file, stream.index, tmp) || Files.size(tmp) > RAW_READ_LIMIT_BYTES) null
+            else sanitizeSrt(Files.readString(tmp)).takeIf { isPlausibleSubtitle(it) }
+        } finally {
+            deleteQuiet(tmp)
+        }
+    }
+
     suspend fun replaceWithEmbedded(file: Path, lang2: String = "en"): EmbeddedReplace {
         val dir = file.parent ?: return EmbeddedReplace.FAILED
         if (knownCorrupt(file)) return EmbeddedReplace.FAILED
@@ -468,6 +500,7 @@ class SubtitleExtractor(
         val LANG_ALIASES: Map<String, Set<String>> = mapOf(
             "en" to setOf("en", "eng", "english"),
             "fr" to setOf("fr", "fre", "fra", "french"),
+            "ja" to setOf("ja", "jpn", "japanese"),
         )
     }
 }

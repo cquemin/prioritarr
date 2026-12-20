@@ -1100,6 +1100,7 @@ const TIER_LABEL: Record<string, string> = {
   NONE: 'none',
   GENERATED: 'whisper',
   FORCED: 'forced',
+  TRANSLATED: 'translated',
   EMBEDDED_ASS: 'ASS',
   SRT: 'SRT',
 }
@@ -1107,6 +1108,7 @@ const TIER_CLASS: Record<string, string> = {
   NONE: 'bg-red-900/50 text-red-300',
   GENERATED: 'bg-orange-900/50 text-orange-300',
   FORCED: 'bg-amber-900/50 text-amber-300',
+  TRANSLATED: 'bg-violet-900/50 text-violet-300',
   EMBEDDED_ASS: 'bg-sky-900/50 text-sky-300',
   SRT: 'bg-emerald-900/40 text-emerald-300',
 }
@@ -1121,7 +1123,7 @@ function TierChip({ tier }: { tier: string }) {
 
 /**
  * English subtitle tier per episode (worst to best: none, whisper,
- * forced, ASS, SRT) plus where the sub-upgrade job stands. Episodes at
+ * forced, translated, ASS, SRT) plus where the sub-upgrade job stands. Episodes at
  * target collapse into a count; the rest are listed with their status.
  */
 function SubtitleQualityTile({ seriesId }: { seriesId: number }) {
@@ -1138,7 +1140,7 @@ function SubtitleQualityTile({ seriesId }: { seriesId: number }) {
   return (
     <div className="text-xs space-y-1.5">
       <div className="flex flex-wrap gap-1.5 items-center">
-        {['SRT', 'EMBEDDED_ASS', 'FORCED', 'GENERATED', 'NONE'].filter((t) => counts[t]).map((t) => (
+        {['SRT', 'EMBEDDED_ASS', 'TRANSLATED', 'FORCED', 'GENERATED', 'NONE'].filter((t) => counts[t]).map((t) => (
           <span key={t} className="flex items-center gap-1"><TierChip tier={t} /><span className="opacity-70">{counts[t]}</span></span>
         ))}
       </div>

@@ -3,6 +3,7 @@ package org.yoshiz.app.prioritarr.backend.reconcile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SubtitleQualityModelTest {
     private fun s(i: Int, codec: String, lang: String?, title: String? = null, forced: Boolean = false) =
@@ -28,6 +29,12 @@ class SubtitleQualityModelTest {
 
     @Test fun forced_sidecar_alone_is_forced() =
         assertEquals(SubtitleTier.FORCED, subtitleTier(emptyList(), SidecarEvidence(false, forcedSidecar = true)))
+
+    @Test fun translated_sidecar_ranks_above_forced_below_ass() {
+        val forcedTrack = listOf(s(0, "ass", "eng", "English (Forced)", forced = true))
+        assertEquals(SubtitleTier.TRANSLATED, subtitleTier(forcedTrack, SidecarEvidence(true, sidecarTranslated = true)))
+        assertTrue(SubtitleTier.TRANSLATED > SubtitleTier.FORCED && SubtitleTier.TRANSLATED < SubtitleTier.EMBEDDED_ASS)
+    }
 
     @Test fun crunchyroll_ass_is_embedded_ass() = assertEquals(
         SubtitleTier.EMBEDDED_ASS,

@@ -12,8 +12,8 @@ import java.time.Duration
  * as part of the quality and keeps looking until the episode reaches
  * [SubtitleUpgradeConfig.targetTier].
  *
- * Order (user decision, 2026-12-20): whisper-generated < forced/signs
- * only < full embedded ASS < SRT. An `.en.srt` a Bazarr provider
+ * Order (user decisions, 2026-12-20): whisper-generated < forced/signs
+ * only < translated from the Japanese text track < full embedded ASS < SRT. An `.en.srt` a Bazarr provider
  * delivered counts as [SRT].
  */
 enum class SubtitleTier {
@@ -25,6 +25,9 @@ enum class SubtitleTier {
 
     /** Only a forced / signs / songs English track: on-screen text, no dialogue. */
     FORCED,
+
+    /** The release's Japanese text track machine-translated (DeepL), original timings kept. */
+    TRANSLATED,
 
     /** A full English dialogue track embedded as ASS/SSA. */
     EMBEDDED_ASS,
@@ -57,6 +60,8 @@ data class SidecarEvidence(
     val plausibleEnglishSidecar: Boolean,
     val sidecarFromWhisper: Boolean = false,
     val forcedSidecar: Boolean = false,
+    /** The ladder's last rung was R2T_TRANSLATE: the sidecar is a translation of the Japanese track. */
+    val sidecarTranslated: Boolean = false,
 )
 
 /**
@@ -76,7 +81,8 @@ fun subtitleTier(streams: List<SubStream>, sidecars: SidecarEvidence): SubtitleT
     return when {
         full.any { it.codecName.lowercase() in SRT_LIKE_CODECS } -> SubtitleTier.SRT
         full.any { it.codecName.lowercase() in ASS_LIKE_CODECS } -> SubtitleTier.EMBEDDED_ASS
-        sidecars.plausibleEnglishSidecar && !sidecars.sidecarFromWhisper -> SubtitleTier.SRT
+        sidecars.plausibleEnglishSidecar && !sidecars.sidecarFromWhisper && !sidecars.sidecarTranslated -> SubtitleTier.SRT
+        sidecars.plausibleEnglishSidecar && sidecars.sidecarTranslated -> SubtitleTier.TRANSLATED
         english.isNotEmpty() || sidecars.forcedSidecar -> SubtitleTier.FORCED
         sidecars.plausibleEnglishSidecar -> SubtitleTier.GENERATED
         else -> SubtitleTier.NONE

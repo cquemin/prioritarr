@@ -986,7 +986,7 @@ export function useRefreshMappings() {
 }
 
 // Subtitle quality: per-episode English subtitle tier (worst to best:
-// NONE < GENERATED < FORCED < EMBEDDED_ASS < SRT) and the progress of
+// NONE < GENERATED < FORCED < TRANSLATED < EMBEDDED_ASS < SRT) and the progress of
 // the sub-upgrade job that grabs a better-subtitled release.
 export interface EpisodeSubtitleQuality {
   episodeId: number

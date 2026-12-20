@@ -332,6 +332,11 @@ data class Settings(
      * of Japanese-language series below [subUpgradeTargetTier]. Off by default.
      */
     val subUpgradeEnabled: Boolean = false,
+    /**
+     * DeepL API key for the ladder's translate rung (Japanese text track
+     * -> English, timings kept). Blank = rung off. Free keys end in ":fx".
+     */
+    val deeplApiKey: String? = null,
     /** A [org.yoshiz.app.prioritarr.backend.reconcile.SubtitleTier] name. */
     val subUpgradeTargetTier: String = "EMBEDDED_ASS",
     /** Bazarr's API root, including its base path. */
@@ -574,6 +579,7 @@ data class EditableSettings(
 
     // ---- Subtitle-upgrade job. Null = use baseline (env/YAML).
     val subUpgradeEnabled: Boolean? = null,
+    val deeplApiKey: String? = null,
     val subUpgradeTargetTier: String? = null,
     val subUpgradeIntervalMinutes: Int? = null,
     val subUpgradeMaxSearchesPerSweep: Int? = null,
@@ -667,6 +673,7 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
         subUpgradeMaxProbesPerSweep = override.subUpgradeMaxProbesPerSweep ?: base.intervals.subUpgradeMaxProbesPerSweep,
     ),
     subUpgradeEnabled = override.subUpgradeEnabled ?: base.subUpgradeEnabled,
+    deeplApiKey = override.deeplApiKey ?: base.deeplApiKey,
     subUpgradeTargetTier = override.subUpgradeTargetTier ?: base.subUpgradeTargetTier,
     orphanReaperIntervalMinutes = override.orphanReaperIntervalMinutes ?: base.orphanReaperIntervalMinutes,
     orphanReaperPaths = override.orphanReaperPaths ?: base.orphanReaperPaths,
@@ -855,6 +862,7 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
         subLadderWhisperEnabled = (env("SUB_LADDER_WHISPER_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         subLadderWhisperMaxPriority = env("SUB_LADDER_WHISPER_MAX_PRIORITY", "2")?.toIntOrNull() ?: 2,
         subUpgradeEnabled = (env("SUB_UPGRADE_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        deeplApiKey = env("DEEPL_API_KEY")?.takeIf { it.isNotBlank() },
         subUpgradeTargetTier = env("SUB_UPGRADE_TARGET_TIER", "EMBEDDED_ASS")?.trim()?.uppercase() ?: "EMBEDDED_ASS",
         bazarrUrl = env("BAZARR_URL", "http://bazarr:6767/bazarr") ?: "http://bazarr:6767/bazarr",
         bazarrApiKey = env("BAZARR_API_KEY")?.takeIf { it.isNotBlank() },

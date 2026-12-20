@@ -50,6 +50,9 @@ class SubtitleLadderTest {
         congested: suspend () -> Boolean = { false },
         whisperEnabled: Boolean = true,
         state: MutableMap<Long, SavedState> = mutableMapOf(),
+        hasJapanese: suspend (Path) -> Boolean = { false },
+        translateOn: Boolean = false,
+        translate: suspend (Path) -> String? = { null },
     ) = SubtitleLadder(
         candidates = candidates,
         retryCandidates = retryCandidates,
@@ -65,6 +68,9 @@ class SubtitleLadderTest {
         whisperMaxPriority = { 2 },
         resumeAfterIdleTicks = { 1 },
         awaitBazarr = {},
+        hasJapaneseText = hasJapanese,
+        translateEnabled = { translateOn },
+        translateJapanese = translate,
         loadState = { id -> state[id]?.let { LadderState(it.rung, it.attempts, it.upstreamDowns) } },
         saveState = { id, rung, _, attempts, nextRetryAt, upstreamDowns ->
             state[id] = SavedState(rung, attempts, nextRetryAt, upstreamDowns)
@@ -628,5 +634,65 @@ class SubtitleLadderTest {
         )
         val report = l.sweep()
         assertEquals(2, report.considered)
+    }
+
+    @Test
+    fun after_bazarr_a_japanese_text_track_is_translated_before_whisper() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-translate")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        val state = mutableMapOf(25749L to SavedState(Rung.R2_BAZARR.name, 1, null))
+        val l = ladder(
+            hasJapanese = { true }, translateOn = true, translate = { plausibleSrt() },
+            whisper = { _, _ -> error("translation outranks whisper") }, state = state,
+        )
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertEquals(Rung.R2T_TRANSLATE.name, state.getValue(25749L).rung)
+        assertTrue(Files.exists(dir.resolve("Ep.en.srt")))
+    }
+
+    @Test
+    fun translate_off_or_no_japanese_track_goes_to_whisper() = runBlocking {
+        for ((on, ja) in listOf(false to true, true to false)) {
+            val dir = Files.createTempDirectory("ladder-no-translate")
+            Files.writeString(dir.resolve("Ep.mkv"), "x")
+            var whispered = false
+            val l = ladder(
+                hasJapanese = { ja }, translateOn = on, translate = { error("must not translate") },
+                whisper = { _, _ -> whispered = true; plausibleSrt() },
+                state = mutableMapOf(25749L to SavedState(Rung.R2_BAZARR.name, 1, null)),
+            )
+            l.runOne(candidate(dir, "Ep"))
+            assertTrue(whispered, "on=$on ja=$ja")
+        }
+    }
+
+    @Test
+    fun translation_outage_retries_translation_until_it_escalates() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-translate-outage")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        val state = mutableMapOf(25749L to SavedState(Rung.R2T_TRANSLATE.name, 0, null, upstreamDowns = 2))
+        var translated = 0
+        var whispered = false
+        val l = ladder(
+            hasJapanese = { true }, translateOn = true, translate = { translated++; null },
+            whisper = { _, _ -> whispered = true; plausibleSrt() }, state = state,
+        )
+        assertEquals(LadderOutcome.UPSTREAM_DOWN, l.runOne(candidate(dir, "Ep")))
+        assertEquals(1, translated)
+        assertTrue(!whispered)
+        state[25749L] = SavedState(Rung.R2T_TRANSLATE.name, 1, null, upstreamDowns = UPSTREAM_DOWN_ESCALATE_AFTER.toLong())
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertTrue(whispered)
+    }
+
+    @Test
+    fun a_translated_sidecar_keeps_its_rung_on_recheck() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-translate-keep")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val state = mutableMapOf(25749L to SavedState(Rung.R2T_TRANSLATE.name, 0, null))
+        val l = ladder(replaceWithEmbedded = { null }, state = state)
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertEquals(Rung.R2T_TRANSLATE.name, state.getValue(25749L).rung)
     }
 }

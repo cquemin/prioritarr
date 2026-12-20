@@ -33,6 +33,9 @@ data class LadderCandidate(
  */
 data class LadderState(val lastRung: String, val attempts: Long, val upstreamDowns: Long = 0)
 
+/** Rungs after which Bazarr has had its turn. */
+private val BAZARR_DONE_RUNGS = setOf(Rung.R2_BAZARR.name, Rung.R2T_TRANSLATE.name, Rung.R3_WHISPER.name)
+
 /** Sidecar names [classifySidecars] treats as variants, in its order. */
 private val VARIANT_SUFFIXES = listOf(".en.hi.srt", ".srt")
 
@@ -57,6 +60,7 @@ data class LadderReport(
     var extracted: Int = 0,
     var bazarrTriggered: Int = 0,
     var whispered: Int = 0,
+    var translated: Int = 0,
     var noSource: Int = 0,
     var upstreamDown: Int = 0,
     var skippedGate: Int = 0,
@@ -118,6 +122,15 @@ class SubtitleLadder(
      * falls through to Whisper. Injected so tests don't sleep.
      */
     private val awaitBazarr: suspend () -> Unit = { kotlinx.coroutines.delay(90_000) },
+    /** Does the file (or a `.ja.srt` sidecar) carry a full Japanese text track? */
+    private val hasJapaneseText: suspend (Path) -> Boolean = { false },
+    /** Is a translation backend configured (a DeepL key)? */
+    private val translateEnabled: () -> Boolean = { false },
+    /**
+     * English SRT translated from the Japanese text track with its
+     * timings kept, or null when the backend failed or is out of quota.
+     */
+    private val translateJapanese: suspend (Path) -> String? = { null },
     /**
      * Read a sidecar's text so its content can be judged, not just its
      * name. Injected like the rest of the I/O so the decision logic
@@ -344,7 +357,15 @@ class SubtitleLadder(
                 false
             }
             if (replaced == true) report?.let { it.extracted++ }
-            val rung = if (replaced == null) Rung.R0_SATISFIED else Rung.R1_EMBEDDED
+            // A sidecar the ladder made itself keeps its rung: that is the
+            // only record that it is a translation or a Whisper transcript,
+            // and the subtitle tier is read from it.
+            val keep = prior?.lastRung?.takeIf { it == Rung.R2T_TRANSLATE.name || it == Rung.R3_WHISPER.name }
+            val rung = when {
+                replaced != null -> Rung.R1_EMBEDDED
+                keep != null -> Rung.valueOf(keep)
+                else -> Rung.R0_SATISFIED
+            }
             return record(candidate, rung, LadderOutcome.SATISFIED, prior)
         }
 
@@ -366,13 +387,17 @@ class SubtitleLadder(
             // R3 counts too: a Whisper run that hit an outage must retry
             // Whisper, not start over at Bazarr - from where the episode
             // fell to R4_EXHAUSTED and Whisper was never tried again.
-            bazarrAlreadyTried = prior?.lastRung == Rung.R2_BAZARR.name || prior?.lastRung == Rung.R3_WHISPER.name,
+            bazarrAlreadyTried = prior?.lastRung in BAZARR_DONE_RUNGS,
             // Compared on rung ORDER, not equality: an episode parked on
             // R2/R3/R4 has demonstrably already had its R1 turn, and an
             // equality check would let a file whose English track never
             // extracts drop back to R1 on the very next sweep and oscillate
             // R1 <-> R2 forever without ever reaching Whisper.
             r1AlreadyTried = reachedAtLeast(prior, Rung.R1_EMBEDDED),
+            hasJapaneseText = translateEnabled() && prior?.lastRung in BAZARR_DONE_RUNGS &&
+                !translateTried(prior) && probeJapanese(file),
+            translateEnabled = translateEnabled(),
+            translateAlreadyTried = translateTried(prior),
         )
 
         return when (rung) {
@@ -398,6 +423,24 @@ class SubtitleLadder(
                 // Bazarr searches asynchronously: a successful trigger only
                 // means "queued". The result, if any, is seen next sweep.
                 record(candidate, rung, if (ok) LadderOutcome.NO_SOURCE else LadderOutcome.UPSTREAM_DOWN, prior)
+            }
+
+            Rung.R2T_TRANSLATE -> {
+                val srt = try {
+                    translateJapanese(file)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn("sub-ladder: translation failed for {}: {}", file, e.message)
+                    null
+                }
+                if (srt.isNullOrBlank() || !isPlausibleSubtitle(srt)) {
+                    record(candidate, rung, LadderOutcome.UPSTREAM_DOWN, prior)
+                } else {
+                    report?.let { it.translated++ }
+                    writeSidecarOverImplausible(dir, base, srt)
+                    record(candidate, rung, LadderOutcome.SATISFIED, prior)
+                }
             }
 
             Rung.R3_WHISPER -> whisperSlot.withLock {
@@ -477,6 +520,25 @@ class SubtitleLadder(
             Files.deleteIfExists(tmp)
             false
         }
+    }
+
+    /**
+     * Translation has had its turn: Whisper ran after it, or it ended in
+     * something other than an outage, or its outages escalated (a bad key
+     * or a dead backend must not hold Whisper back forever).
+     */
+    private fun translateTried(prior: LadderState?): Boolean = when (prior?.lastRung) {
+        Rung.R3_WHISPER.name -> true
+        Rung.R2T_TRANSLATE.name -> prior.upstreamDowns == 0L || upstreamDownExhausted(prior.upstreamDowns)
+        else -> false
+    }
+
+    private suspend fun probeJapanese(file: Path): Boolean = try {
+        hasJapaneseText(file)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /** Has this episode already been at [rung] or beyond? */

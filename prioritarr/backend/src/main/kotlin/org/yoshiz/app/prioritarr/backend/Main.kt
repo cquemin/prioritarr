@@ -201,6 +201,8 @@ fun main() {
     // hung upstream can't stall a scheduler tick the way a 120s default
     // probe would. Closing handled via AppState.httpClients ownership.
     val healthHttp = defaultJsonClient(timeoutMs = 10_000)
+    // DeepL: a 50-cue batch is a few seconds; leave room for slow days.
+    val deeplHttp = defaultJsonClient(timeoutMs = 60_000)
     // Whisper needs its own client with a long timeout: a task=translate
     // pass over a 20+ minute episode takes minutes, not seconds. Reusing
     // healthHttp's 10s timeout would make every real call fail with a
@@ -763,6 +765,26 @@ fun main() {
         whisperEnabled = { liveSettings(db, settings).subLadderWhisperEnabled },
         whisperMaxPriority = { liveSettings(db, settings).subLadderWhisperMaxPriority },
         resumeAfterIdleTicks = { 3 },
+        hasJapaneseText = { path -> subtitleExtractor.japaneseDialogueSrt(path) != null },
+        translateEnabled = { !liveSettings(db, settings).deeplApiKey.isNullOrBlank() },
+        translateJapanese = translate@{ path ->
+            val key = liveSettings(db, settings).deeplApiKey?.takeIf { it.isNotBlank() } ?: return@translate null
+            val ja = subtitleExtractor.japaneseDialogueSrt(path) ?: return@translate null
+            val deepl = org.yoshiz.app.prioritarr.backend.clients.DeepLClient(key, deeplHttp)
+            // Check the monthly allowance first: a file DeepL cuts off
+            // half-way is billed and still useless.
+            val need = org.yoshiz.app.prioritarr.backend.reconcile.billableChars(ja)
+            val usage = deepl.usage()
+            if (usage == null || usage.remaining < need) {
+                logger.warn(
+                    "sub-ladder: DeepL {} for {} ({} chars needed)",
+                    if (usage == null) "usage check failed" else "quota too low (${usage.remaining} left)", path, need,
+                )
+                return@translate null
+            }
+            org.yoshiz.app.prioritarr.backend.reconcile.translateSrt(ja) { texts -> deepl.translate(texts) }
+                ?.also { logger.info("sub-ladder: translated {} from Japanese ({} chars)", path, need) }
+        },
         loadState = { id ->
             db.getLadderState(id)?.let {
                 org.yoshiz.app.prioritarr.backend.reconcile.LadderState(

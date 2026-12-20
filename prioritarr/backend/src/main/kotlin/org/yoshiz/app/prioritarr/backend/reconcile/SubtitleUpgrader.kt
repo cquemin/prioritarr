@@ -350,6 +350,7 @@ fun readSidecarEvidence(video: Path, ladderRung: String?): SidecarEvidence {
     return SidecarEvidence(
         plausibleEnglishSidecar = plausible(".en.srt") || plausible(".en.hi.srt"),
         sidecarFromWhisper = ladderRung == Rung.R3_WHISPER.name,
+        sidecarTranslated = ladderRung == Rung.R2T_TRANSLATE.name,
         forcedSidecar = Files.exists(dir.resolve("$base.en.forced.srt")),
     )
 }
