@@ -421,24 +421,7 @@ class SubtitleExtractor(
      * without this fallback those files are invisible to the extractor
      * and fall through every rung of the ladder.
      */
-    private fun matchesLang(s: SubStream, lang2: String): Boolean {
-        val aliases = LANG_ALIASES[lang2] ?: setOf(lang2)
-        val lang = s.language?.lowercase()?.trim()
-        if (!lang.isNullOrEmpty() && lang != "und") return lang in aliases
-        val title = s.title?.lowercase()?.trim() ?: return false
-        // Exact title match against any alias is always safe.
-        if (title in aliases) return true
-        // Substring matching is allowed ONLY for the long, unambiguous
-        // spellings ("eng"/"english", "fre"/"fra"/"french") so that
-        // "English (Full)" still matches. The 2-letter alias must never
-        // substring-match: "en" is inside "Legendas" (Portuguese) and
-        // "Slovenian", and a false positive there writes a foreign track
-        // as <base>.en.srt, which the ladder then treats as SATISFIED
-        // forever while Plex serves it as English - precisely the
-        // wrong-language-subtitle bug this whole feature exists to
-        // eliminate.
-        return aliases.any { alias -> alias.length > 2 && title.contains(alias) }
-    }
+    private fun matchesLang(s: SubStream, lang2: String): Boolean = streamMatchesLang(s, lang2)
 
     private fun atomicMove(from: Path, to: Path) {
         try {
@@ -892,7 +875,7 @@ private const val MAX_PLAUSIBLE_CUES = 5_000
 /** An ASS drawing command at the start of a cue line: `m 50 0 b 22 0 ...`. */
 private val DRAW_CMD_REGEX = Regex("""^m -?\d+ -?\d+ [lbm] """, RegexOption.MULTILINE)
 
-private fun isSignsSongs(title: String?): Boolean {
+internal fun isSignsSongs(title: String?): Boolean {
     val t = title?.lowercase() ?: return false
     return t.contains("sign") || t.contains("song")
 }
@@ -1108,4 +1091,24 @@ object FfmpegSubtitleIo {
             )
         }
     }
+}
+
+/** Does this stream carry [lang2] (by tag, or by title when untagged)? */
+internal fun streamMatchesLang(s: SubStream, lang2: String): Boolean {
+    val aliases = SubtitleExtractor.LANG_ALIASES[lang2] ?: setOf(lang2)
+    val lang = s.language?.lowercase()?.trim()
+    if (!lang.isNullOrEmpty() && lang != "und") return lang in aliases
+    val title = s.title?.lowercase()?.trim() ?: return false
+    // Exact title match against any alias is always safe.
+    if (title in aliases) return true
+    // Substring matching is allowed ONLY for the long, unambiguous
+    // spellings ("eng"/"english", "fre"/"fra"/"french") so that
+    // "English (Full)" still matches. The 2-letter alias must never
+    // substring-match: "en" is inside "Legendas" (Portuguese) and
+    // "Slovenian", and a false positive there writes a foreign track
+    // as <base>.en.srt, which the ladder then treats as SATISFIED
+    // forever while Plex serves it as English - precisely the
+    // wrong-language-subtitle bug this whole feature exists to
+    // eliminate.
+    return aliases.any { alias -> alias.length > 2 && title.contains(alias) }
 }

@@ -370,6 +370,25 @@ export const JOBS: ReadonlyArray<JobMeta> = [
     ],
   },
   {
+    id: 'sub-upgrade',
+    name: 'Subtitle upgrade',
+    icon: <Captions size={18} />,
+    trigger: 'auto',
+    short: 'Treat English subtitles as quality: replace files whose subs are worse than the target with a better-subtitled release.',
+    description:
+      'Rates every episode of a Japanese-language series by its English subtitle, worst to best: none, generated from the audio (Whisper), forced/signs only, a full embedded ASS track, SRT (embedded, or an .srt a Bazarr provider supplied). For an episode below the target tier it runs Sonarr\u2019s interactive search and grabs a release whose title signals English subtitles (Multi-Subs, CR WEB-DL, SubsPlease, Erai-raws\u2026; never VOSTFR, dubs, hardsubs or raws) at the same or a higher resolution. Sonarr sees that release as the same quality and refuses it as "not an upgrade", so the job imports it over the existing file \u2014 the old file is only replaced once the new one is in place. The new file is then re-rated; a release that did not improve things is never grabbed again for that episode, and searches back off from 2 h up to 4 weeks.',
+    why:
+      'Sonarr has no notion of subtitles: an Amazon WEB-DL with only Japanese subs and the Crunchyroll multi-sub WEB-DL of the same episode are both WEBDL-1080p, so it never swaps one for the other. Dragon Ball Super: Beerus E09\u2013E10 sat with no English at all while the CR release was on Nyaa within hours.',
+    cadence: { key: 'intervals.subUpgradeIntervalMinutes', unit: 'minutes', min: 15 },
+    settings: [
+      { key: 'subUpgradeEnabled', label: 'Enabled', type: 'boolean', hint: 'Off by default. Respects dry run (searches, logs the release it would grab, never grabs).' },
+      { key: 'subUpgradeTargetTier', label: 'Target tier', type: 'string', hint: 'NONE, GENERATED, FORCED, EMBEDDED_ASS or SRT. Default EMBEDDED_ASS: a full English track. SRT also hunts an SRT release for every ASS episode, which titles cannot predict, so it costs many downloads.' },
+      { key: 'subUpgradeMaxSearchesPerSweep', label: 'Max searches per sweep', type: 'number', min: 1, step: 1, hint: 'Each search queries every indexer (~40 s).' },
+      { key: 'subUpgradeMaxSeriesPerSweep', label: 'Series rated per sweep', type: 'number', min: 1, step: 1, hint: 'Rotating window over Japanese-language series; new imports are rated immediately anyway.' },
+      { key: 'subUpgradeMaxProbesPerSweep', label: 'Max files probed per sweep', type: 'number', min: 1, step: 1, hint: 'Bounds ffprobe work per tick.' },
+    ],
+  },
+  {
     id: 'backfill-sweep',
     name: 'Backfill sweep',
     icon: <FileSearch size={18} />,

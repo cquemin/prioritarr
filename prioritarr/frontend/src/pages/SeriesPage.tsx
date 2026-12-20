@@ -31,6 +31,8 @@ import {
   useUntrackDownload,
   useWatchStatus,
   useSeriesP5Ratchet,
+  useSeriesSubtitleQuality,
+  type EpisodeSubtitleQuality,
   type P5RatchetSeasonInfo,
   type ProviderWatchStatus,
   type SearchHit,
@@ -549,6 +551,10 @@ function SeriesDetailDrawer({
 
       <DetailField label="Watched on">
         <WatchStatusTable data={watchStatus.data ?? null} loading={watchStatus.isLoading} />
+      </DetailField>
+
+      <DetailField label="Subtitle quality">
+        <SubtitleQualityTile seriesId={row.id} />
       </DetailField>
 
       {row.priority === 5 && (
@@ -1084,6 +1090,71 @@ function P5RatchetTile({ seriesId }: { seriesId: number }) {
         <div>
           <span className="opacity-60">Strategy:</span>{' '}
           <span className="font-mono">{strategy(d.currentSeason)}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const TIER_LABEL: Record<string, string> = {
+  NONE: 'none',
+  GENERATED: 'whisper',
+  FORCED: 'forced',
+  EMBEDDED_ASS: 'ASS',
+  SRT: 'SRT',
+}
+const TIER_CLASS: Record<string, string> = {
+  NONE: 'bg-red-900/50 text-red-300',
+  GENERATED: 'bg-orange-900/50 text-orange-300',
+  FORCED: 'bg-amber-900/50 text-amber-300',
+  EMBEDDED_ASS: 'bg-sky-900/50 text-sky-300',
+  SRT: 'bg-emerald-900/40 text-emerald-300',
+}
+
+function TierChip({ tier }: { tier: string }) {
+  return (
+    <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${TIER_CLASS[tier] ?? 'bg-surface-3'}`}>
+      {TIER_LABEL[tier] ?? tier}
+    </span>
+  )
+}
+
+/**
+ * English subtitle tier per episode (worst to best: none, whisper,
+ * forced, ASS, SRT) plus where the sub-upgrade job stands. Episodes at
+ * target collapse into a count; the rest are listed with their status.
+ */
+function SubtitleQualityTile({ seriesId }: { seriesId: number }) {
+  const q = useSeriesSubtitleQuality(seriesId)
+  if (q.isLoading) return <span className="text-xs opacity-60">Loading…</span>
+  const rows = q.data ?? []
+  if (rows.length === 0) return <span className="text-xs opacity-60">Not checked yet (Japanese-language series only).</span>
+  const counts = rows.reduce<Record<string, number>>((m, r) => ({ ...m, [r.tier]: (m[r.tier] ?? 0) + 1 }), {})
+  const below = rows.filter((r) => r.status !== 'AT_TARGET' && r.status !== 'NOT_APPLICABLE')
+  const ep = (r: EpisodeSubtitleQuality) =>
+    r.seasonNumber != null && r.episodeNumber != null
+      ? `S${String(r.seasonNumber).padStart(2, '0')}E${String(r.episodeNumber).padStart(2, '0')}`
+      : `#${r.episodeId}`
+  return (
+    <div className="text-xs space-y-1.5">
+      <div className="flex flex-wrap gap-1.5 items-center">
+        {['SRT', 'EMBEDDED_ASS', 'FORCED', 'GENERATED', 'NONE'].filter((t) => counts[t]).map((t) => (
+          <span key={t} className="flex items-center gap-1"><TierChip tier={t} /><span className="opacity-70">{counts[t]}</span></span>
+        ))}
+      </div>
+      {below.length > 0 && (
+        <div className="grid grid-cols-[auto_auto_1fr] gap-x-2 gap-y-1">
+          {below.map((r) => (
+            <React.Fragment key={r.episodeId}>
+              <span className="font-mono" title={r.title ?? undefined}>{ep(r)}</span>
+              <TierChip tier={r.tier} />
+              <span className="opacity-70 truncate" title={r.lastDetail ?? undefined}>
+                {r.status === 'PENDING'
+                  ? `downloading ${r.pendingTitle ?? 'upgrade'}`
+                  : `${r.lastDetail ?? 'waiting'}${r.nextSearchAt ? ` · next search ${formatDateTime(r.nextSearchAt)}` : ''}`}
+              </span>
+            </React.Fragment>
+          ))}
         </div>
       )}
     </div>

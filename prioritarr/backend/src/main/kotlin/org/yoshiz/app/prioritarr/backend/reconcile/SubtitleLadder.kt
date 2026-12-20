@@ -88,6 +88,14 @@ data class LadderReport(
  */
 class SubtitleLadder(
     private val candidates: suspend () -> List<LadderCandidate>,
+    /**
+     * Episodes whose last attempt hit an outage and are due again. Taken
+     * ahead of [candidates]: those come from a rotating window of a few
+     * series per sweep, which can take a day to come back round to an
+     * episode, and they carry the cached DOWNLOAD priority (P5 once the
+     * file is on disk), which keeps Whisper from ever being eligible.
+     */
+    private val retryCandidates: suspend () -> List<LadderCandidate> = { emptyList() },
     private val hasEmbeddedEnglishText: suspend (Path) -> Boolean,
     private val extractEmbedded: suspend (Path) -> Boolean,
     /**
@@ -147,7 +155,11 @@ class SubtitleLadder(
             return report
         }
 
-        val batch = candidates().take(maxPerSweep().coerceAtLeast(0))
+        val retries = try { retryCandidates() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            logger.warn("sub-ladder: retry lookup failed: {}", e.message)
+            emptyList()
+        }
+        val batch = (retries + candidates()).distinctBy { it.episodeId }.take(maxPerSweep().coerceAtLeast(0))
         for (c in batch) {
             // Re-evaluated before EVERY candidate, not once per sweep. A
             // single R3 candidate runs for tens of minutes, so five of them
@@ -351,7 +363,10 @@ class SubtitleLadder(
             priority = candidate.priority,
             whisperMaxPriority = whisperMaxPriority(),
             whisperEnabled = whisperEnabled(),
-            bazarrAlreadyTried = prior?.lastRung == Rung.R2_BAZARR.name,
+            // R3 counts too: a Whisper run that hit an outage must retry
+            // Whisper, not start over at Bazarr - from where the episode
+            // fell to R4_EXHAUSTED and Whisper was never tried again.
+            bazarrAlreadyTried = prior?.lastRung == Rung.R2_BAZARR.name || prior?.lastRung == Rung.R3_WHISPER.name,
             // Compared on rung ORDER, not equality: an episode parked on
             // R2/R3/R4 has demonstrably already had its R1 turn, and an
             // equality check would let a file whose English track never

@@ -237,6 +237,33 @@ CREATE TABLE IF NOT EXISTS subtitle_ladder_state (
 CREATE INDEX IF NOT EXISTS idx_subtitle_ladder_next_retry
     ON subtitle_ladder_state(next_retry_at);
 
+-- Per-episode English subtitle quality (SubtitleTier) and the progress of
+-- the subtitle-upgrade job, which grabs a better-subtitled release when a
+-- file is below target. tried_titles holds normalized release titles,
+-- one per line, so the same release is never grabbed twice.
+CREATE TABLE IF NOT EXISTS subtitle_quality (
+    episode_id           INTEGER PRIMARY KEY,
+    series_id            INTEGER NOT NULL,
+    episode_file_id      INTEGER NOT NULL,
+    tier                 TEXT NOT NULL,
+    checked_at           TEXT NOT NULL,
+    status               TEXT NOT NULL,
+    search_attempts      INTEGER NOT NULL DEFAULT 0,
+    next_search_at       TEXT,
+    pending_title        TEXT,
+    pending_download_id  TEXT,
+    pending_since        TEXT,
+    pending_from_tier    TEXT,
+    pending_from_file_id INTEGER,
+    tried_titles         TEXT NOT NULL DEFAULT '',
+    last_detail          TEXT,
+    priority             INTEGER NOT NULL DEFAULT 5,
+    updated_at           TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_subtitle_quality_series ON subtitle_quality(series_id);
+CREATE INDEX IF NOT EXISTS idx_subtitle_quality_status ON subtitle_quality(status);
+
 -- Per-upstream health snapshot for the dashboard banner. One row per
 -- provider id (e.g. 'sonarr', 'plex'). Updated every health-monitor
 -- tick. The banner reads this directly — no historical retention.
@@ -353,6 +380,44 @@ ON CONFLICT(episode_id) DO UPDATE SET
     next_retry_at        = excluded.next_retry_at,
     updated_at           = excluded.updated_at,
     upstream_down_streak = excluded.upstream_down_streak;
+
+selectSubtitleQuality:
+SELECT * FROM subtitle_quality WHERE episode_id = ?;
+
+selectSubtitleQualityForSeries:
+SELECT * FROM subtitle_quality WHERE series_id = ? ORDER BY episode_id;
+
+selectSubtitleQualityByStatus:
+SELECT * FROM subtitle_quality WHERE status = ?;
+
+selectSubtitleQualityBelow:
+SELECT * FROM subtitle_quality WHERE status IN ('WAITING', 'AT_TARGET') AND tier IN ?;
+
+countSubtitleQualityByTier:
+SELECT tier, status, COUNT(*) AS n FROM subtitle_quality GROUP BY tier, status;
+
+upsertSubtitleQuality:
+INSERT INTO subtitle_quality (episode_id, series_id, episode_file_id, tier, checked_at, status, search_attempts,
+    next_search_at, pending_title, pending_download_id, pending_since, pending_from_tier, pending_from_file_id,
+    tried_titles, last_detail, priority, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(episode_id) DO UPDATE SET
+    series_id = excluded.series_id,
+    episode_file_id = excluded.episode_file_id,
+    tier = excluded.tier,
+    checked_at = excluded.checked_at,
+    status = excluded.status,
+    search_attempts = excluded.search_attempts,
+    next_search_at = excluded.next_search_at,
+    pending_title = excluded.pending_title,
+    pending_download_id = excluded.pending_download_id,
+    pending_since = excluded.pending_since,
+    pending_from_tier = excluded.pending_from_tier,
+    pending_from_file_id = excluded.pending_from_file_id,
+    tried_titles = excluded.tried_titles,
+    last_detail = excluded.last_detail,
+    priority = excluded.priority,
+    updated_at = excluded.updated_at;
 
 ladderEpisodesDue:
 SELECT * FROM subtitle_ladder_state

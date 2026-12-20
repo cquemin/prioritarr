@@ -698,6 +698,16 @@ fun main() {
 
     val subtitleLadder = org.yoshiz.app.prioritarr.backend.reconcile.SubtitleLadder(
         candidates = { buildLadderCandidates(sonarr, db, liveSettings(db, settings), subLadderSeriesCursor) },
+        // Outage retries resolve through Sonarr directly, with the
+        // subtitle priority, so a Whisper run killed by a restart is
+        // retried within the hour instead of when the rotating window
+        // comes back round (and with P5, which never allows Whisper).
+        retryCandidates = {
+            db.ladderEpisodesDue(org.yoshiz.app.prioritarr.backend.database.Database.nowIsoOffset(), 200)
+                .filter { it.outcome == org.yoshiz.app.prioritarr.backend.reconcile.LadderOutcome.UPSTREAM_DOWN.name }
+                .take(liveSettings(db, settings).intervals.subLadderMaxPerSweep)
+                .mapNotNull { resolveLadderCandidateById(sonarr, priorityService, it.episode_id) }
+        },
         hasEmbeddedEnglishText = { path ->
             org.yoshiz.app.prioritarr.backend.reconcile.FfmpegSubtitleIo.probe(path).any { s ->
                 s.codecName.lowercase() in org.yoshiz.app.prioritarr.backend.reconcile.SubtitleExtractor.TEXT_CODECS &&
@@ -763,6 +773,14 @@ fun main() {
         saveState = { id, rung, outcome, attempts, next, upstreamDowns ->
             db.upsertLadderState(id, rung, outcome, attempts, next, upstreamDowns)
         },
+    )
+
+    val subtitleUpgrader = org.yoshiz.app.prioritarr.backend.reconcile.buildSubtitleUpgrader(
+        sonarr = sonarr,
+        search = sonarr,
+        db = db,
+        settings = { liveSettings(db, settings) },
+        seriesCursor = java.util.concurrent.atomic.AtomicInteger(0),
     )
 
     val scheduler = org.yoshiz.app.prioritarr.backend.scheduler.Scheduler(
@@ -1078,6 +1096,24 @@ fun main() {
                 },
             ))
             add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
+                id = JobId.SUB_UPGRADE,
+                cadenceMinutes = { liveSettings(db, settings).intervals.subUpgradeIntervalMinutes.toLong() },
+                prerequisites = { liveSettings(db, settings).subUpgradeEnabled },
+                // LIGHT: its Sonarr load is a handful of searches and one
+                // getEpisodes per windowed series, like the sub ladder.
+                weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
+                firstRunDelayMinutes = 5,
+                run = run@{
+                    if (searchesPausedForQbit()) return@run qbitDownOutcome
+                    val r = subtitleUpgrader.sweep()
+                    org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(
+                        summary = r.summary(),
+                        noop = r.probed == 0 && r.searched == 0 && r.forcedImports == 0 &&
+                            r.improved == 0 && r.notImproved == 0,
+                    )
+                },
+            ))
+            add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
                 id = JobId.BACKFILL_SWEEP,
                 cadenceMinutes = { liveSettings(db, settings).intervals.backfillSweepHours.toLong() * 60L },
                 prerequisites = { state.prioritiesPrimed.get() },
@@ -1200,6 +1236,19 @@ fun main() {
                     "on-import ladder: episode {} (P{}) -> {}",
                     episodeId, candidate.priority, outcome,
                 )
+                // After the ladder, so a sidecar it just extracted or
+                // replaced is what gets tiered. Also resolves a pending
+                // subtitle upgrade the moment its file lands.
+                if (liveSettings(db, settings).subUpgradeEnabled) {
+                    try {
+                        val inScope = org.yoshiz.app.prioritarr.backend.reconcile.isJapaneseSeries(sonarr.getSeries(candidate.seriesId))
+                        if (inScope) subtitleUpgrader.onImport(episodeId)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.warn("on-import sub-upgrade: episode {} failed: {}", episodeId, e.message)
+                    }
+                }
             }
         }
         subtitleLadderRoutes(

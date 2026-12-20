@@ -130,6 +130,17 @@ data class Intervals(
      * series still gets covered eventually.
      */
     val subLadderMaxSeriesPerSweep: Int = 10,
+    /** Cadence of the subtitle-upgrade sweep. */
+    val subUpgradeIntervalMinutes: Int = 60,
+    /**
+     * Sonarr interactive searches per sweep. Each one queries every
+     * indexer (about 40 s here), so this is the pacing on indexer load.
+     */
+    val subUpgradeMaxSearchesPerSweep: Int = 3,
+    /** Japanese-language series whose files get (re-)tiered per sweep; a rotating window. */
+    val subUpgradeMaxSeriesPerSweep: Int = 10,
+    /** ffprobe calls per sweep, so a 1000-episode series cannot stall one sweep. */
+    val subUpgradeMaxProbesPerSweep: Int = 200,
 )
 
 data class CacheConfig(val priorityTtlMinutes: Int = 60)
@@ -316,6 +327,13 @@ data class Settings(
     val subLadderEnabled: Boolean = false,
     val subLadderWhisperEnabled: Boolean = false,
     val subLadderWhisperMaxPriority: Int = 2,
+    /**
+     * Subtitle-upgrade job: grab a better-subtitled release for episodes
+     * of Japanese-language series below [subUpgradeTargetTier]. Off by default.
+     */
+    val subUpgradeEnabled: Boolean = false,
+    /** A [org.yoshiz.app.prioritarr.backend.reconcile.SubtitleTier] name. */
+    val subUpgradeTargetTier: String = "EMBEDDED_ASS",
     /** Bazarr's API root, including its base path. */
     val bazarrUrl: String = "http://bazarr:6767/bazarr",
     val bazarrApiKey: String? = null,
@@ -553,6 +571,14 @@ data class EditableSettings(
     val subLadderIntervalMinutes: Int? = null,
     val subLadderMaxPerSweep: Int? = null,
     val subLadderMaxSeriesPerSweep: Int? = null,
+
+    // ---- Subtitle-upgrade job. Null = use baseline (env/YAML).
+    val subUpgradeEnabled: Boolean? = null,
+    val subUpgradeTargetTier: String? = null,
+    val subUpgradeIntervalMinutes: Int? = null,
+    val subUpgradeMaxSearchesPerSweep: Int? = null,
+    val subUpgradeMaxSeriesPerSweep: Int? = null,
+    val subUpgradeMaxProbesPerSweep: Int? = null,
 )
 
 /** Apply [override] on top of [base], returning a new [Settings]. */
@@ -635,7 +661,13 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
         subLadderIntervalMinutes = override.subLadderIntervalMinutes ?: base.intervals.subLadderIntervalMinutes,
         subLadderMaxPerSweep = override.subLadderMaxPerSweep ?: base.intervals.subLadderMaxPerSweep,
         subLadderMaxSeriesPerSweep = override.subLadderMaxSeriesPerSweep ?: base.intervals.subLadderMaxSeriesPerSweep,
+        subUpgradeIntervalMinutes = override.subUpgradeIntervalMinutes ?: base.intervals.subUpgradeIntervalMinutes,
+        subUpgradeMaxSearchesPerSweep = override.subUpgradeMaxSearchesPerSweep ?: base.intervals.subUpgradeMaxSearchesPerSweep,
+        subUpgradeMaxSeriesPerSweep = override.subUpgradeMaxSeriesPerSweep ?: base.intervals.subUpgradeMaxSeriesPerSweep,
+        subUpgradeMaxProbesPerSweep = override.subUpgradeMaxProbesPerSweep ?: base.intervals.subUpgradeMaxProbesPerSweep,
     ),
+    subUpgradeEnabled = override.subUpgradeEnabled ?: base.subUpgradeEnabled,
+    subUpgradeTargetTier = override.subUpgradeTargetTier ?: base.subUpgradeTargetTier,
     orphanReaperIntervalMinutes = override.orphanReaperIntervalMinutes ?: base.orphanReaperIntervalMinutes,
     orphanReaperPaths = override.orphanReaperPaths ?: base.orphanReaperPaths,
     orphanReaperDedupeCopies = override.orphanReaperDedupeCopies ?: base.orphanReaperDedupeCopies,
@@ -738,6 +770,10 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
                 subLadderIntervalMinutes = o.num("sub_ladder_interval_minutes") { it.toInt() } ?: intervals.subLadderIntervalMinutes,
                 subLadderMaxPerSweep = o.num("sub_ladder_max_per_sweep") { it.toInt() } ?: intervals.subLadderMaxPerSweep,
                 subLadderMaxSeriesPerSweep = o.num("sub_ladder_max_series_per_sweep") { it.toInt() } ?: intervals.subLadderMaxSeriesPerSweep,
+                subUpgradeIntervalMinutes = o.num("sub_upgrade_interval_minutes") { it.toInt() } ?: intervals.subUpgradeIntervalMinutes,
+                subUpgradeMaxSearchesPerSweep = o.num("sub_upgrade_max_searches_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxSearchesPerSweep,
+                subUpgradeMaxSeriesPerSweep = o.num("sub_upgrade_max_series_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxSeriesPerSweep,
+                subUpgradeMaxProbesPerSweep = o.num("sub_upgrade_max_probes_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxProbesPerSweep,
             )
         }
         (root["cache"] as? Map<*, *>)?.let { o ->
@@ -818,6 +854,8 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
         subLadderEnabled = (env("SUB_LADDER_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         subLadderWhisperEnabled = (env("SUB_LADDER_WHISPER_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         subLadderWhisperMaxPriority = env("SUB_LADDER_WHISPER_MAX_PRIORITY", "2")?.toIntOrNull() ?: 2,
+        subUpgradeEnabled = (env("SUB_UPGRADE_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        subUpgradeTargetTier = env("SUB_UPGRADE_TARGET_TIER", "EMBEDDED_ASS")?.trim()?.uppercase() ?: "EMBEDDED_ASS",
         bazarrUrl = env("BAZARR_URL", "http://bazarr:6767/bazarr") ?: "http://bazarr:6767/bazarr",
         bazarrApiKey = env("BAZARR_API_KEY")?.takeIf { it.isNotBlank() },
         whisperUrl = env("WHISPER_URL", "http://whisper:9000") ?: "http://whisper:9000",

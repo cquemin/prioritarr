@@ -984,3 +984,42 @@ export function useRefreshMappings() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['mappings'] }),
   })
 }
+
+// Subtitle quality: per-episode English subtitle tier (worst to best:
+// NONE < GENERATED < FORCED < EMBEDDED_ASS < SRT) and the progress of
+// the sub-upgrade job that grabs a better-subtitled release.
+export interface EpisodeSubtitleQuality {
+  episodeId: number
+  seasonNumber: number | null
+  episodeNumber: number | null
+  title: string | null
+  tier: string
+  status: string
+  checkedAt: string
+  searchAttempts: number
+  nextSearchAt: string | null
+  pendingTitle: string | null
+  lastDetail: string | null
+}
+export interface SubtitleQualitySummary {
+  enabled: boolean
+  targetTier: string
+  tiers: string[]
+  counts: Array<{ tier: string; status: string; count: number }>
+}
+
+export function useSeriesSubtitleQuality(seriesId: number | null) {
+  return useQuery({
+    queryKey: ['subtitle-quality', seriesId],
+    queryFn: () => rawFetch<EpisodeSubtitleQuality[]>(`/api/v2/subtitles/quality/series/${seriesId}`),
+    enabled: seriesId != null,
+  })
+}
+
+export function useSubtitleQualitySummary() {
+  return useQuery({
+    queryKey: ['subtitle-quality-summary'],
+    queryFn: () => rawFetch<SubtitleQualitySummary>('/api/v2/subtitles/quality'),
+    refetchInterval: 60_000,
+  })
+}

@@ -26,6 +26,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import org.yoshiz.app.prioritarr.backend.api.v2.v2Routes
+import org.yoshiz.app.prioritarr.backend.api.v2.subtitleQualityRoutes
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -432,6 +433,9 @@ fun Application.prioritarrModule(
         authenticate("api_key") {
             route("/api/v2") {
                 v2Routes(state)
+                subtitleQualityRoutes(state) {
+                    org.yoshiz.app.prioritarr.backend.liveSettings(state.db, state.settings)
+                }
             }
         }
 

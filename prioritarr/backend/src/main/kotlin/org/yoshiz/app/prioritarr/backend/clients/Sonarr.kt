@@ -318,6 +318,26 @@ open class SonarrClient(
             "sortDirection" to "descending",
         )) as JsonObject)["records"] as JsonArray)
 
+    /**
+     * Interactive search for one episode: what Sonarr's "search" button in
+     * the episode modal shows, rejections included. Queries every indexer
+     * synchronously (about 40 s on this stack), so give the client a long
+     * timeout.
+     */
+    suspend fun searchReleases(episodeId: Long): JsonArray =
+        get("/api/v3/release", mapOf("episodeId" to episodeId.toString())).jsonArray
+
+    /**
+     * Grab one release from [searchReleases]. Like the UI's download
+     * button, this also sends releases Sonarr rejected, which is the point:
+     * a subtitle upgrade is "not an upgrade" to Sonarr.
+     */
+    suspend fun grabRelease(guid: String, indexerId: Long): JsonElement =
+        post("/api/v3/release", buildJsonObject {
+            put("guid", guid)
+            put("indexerId", indexerId)
+        })
+
     suspend fun manualImportProbe(folderOrFile: String): JsonArray =
         get("/api/v3/manualimport", mapOf(
             "folder" to folderOrFile,

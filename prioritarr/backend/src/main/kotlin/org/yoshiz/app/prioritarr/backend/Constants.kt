@@ -52,6 +52,7 @@ object JobId {
     const val IMPORT_BLOCKED_RESOLVER = "import-blocked-resolver"
     const val SUB_EXTRACT = "sub-extract"
     const val SUB_LADDER = "sub-ladder"
+    const val SUB_UPGRADE = "sub-upgrade"
     const val AUDIT_PRUNE = "audit-prune"
 }
 

@@ -40,6 +40,7 @@ class SubtitleLadderTest {
 
     private fun ladder(
         candidates: suspend () -> List<LadderCandidate> = { emptyList() },
+        retryCandidates: suspend () -> List<LadderCandidate> = { emptyList() },
         extractEmbedded: suspend (Path) -> Boolean = { false },
         hasEmbedded: suspend (Path) -> Boolean = { false },
         replaceWithEmbedded: suspend (Path) -> Boolean? = { null },
@@ -51,6 +52,7 @@ class SubtitleLadderTest {
         state: MutableMap<Long, SavedState> = mutableMapOf(),
     ) = SubtitleLadder(
         candidates = candidates,
+        retryCandidates = retryCandidates,
         hasEmbeddedEnglishText = hasEmbedded,
         extractEmbedded = extractEmbedded,
         replaceWithEmbedded = replaceWithEmbedded,
@@ -590,5 +592,41 @@ class SubtitleLadderTest {
 
         assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
         assertEquals(Rung.R1_EMBEDDED.name, state.getValue(25749L).rung)
+    }
+
+    @Test
+    fun whisper_outage_retries_whisper_not_bazarr() = runBlocking {
+        // 2026-12-20: autoheal restarted Whisper mid-job, the episode was
+        // recorded R3_WHISPER / UPSTREAM_DOWN, and the retry went back to
+        // Bazarr (only R2 counted as "Bazarr already tried") and from
+        // there to R4_EXHAUSTED: Whisper was never tried again.
+        val dir = Files.createTempDirectory("ladder-whisper-retry")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        val state = mutableMapOf(25749L to SavedState(Rung.R3_WHISPER.name, 0, null, upstreamDowns = 1))
+        var whispered = false
+        val l = ladder(
+            hasEmbedded = { false },
+            bazarr = { _, _ -> error("bazarr already had its turn") },
+            whisper = { _, _ -> whispered = true; plausibleSrt() },
+            state = state,
+        )
+        assertEquals(LadderOutcome.SATISFIED, l.runOne(candidate(dir, "Ep")))
+        assertTrue(whispered)
+    }
+
+    @Test
+    fun due_outage_retries_are_swept_ahead_of_the_rotating_window() = runBlocking {
+        val dir = Files.createTempDirectory("ladder-retry-pass")
+        Files.writeString(dir.resolve("Ep.mkv"), "x")
+        Files.writeString(dir.resolve("Ep.en.srt"), plausibleSrt())
+        val retry = candidate(dir, "Ep").copy(episodeId = 1L)
+        val windowed = candidate(dir, "Ep").copy(episodeId = 2L)
+        val l = ladder(
+            candidates = { listOf(windowed, retry) },
+            retryCandidates = { listOf(retry) },
+            replaceWithEmbedded = { null },
+        )
+        val report = l.sweep()
+        assertEquals(2, report.considered)
     }
 }

@@ -151,6 +151,37 @@ class Database(dbPath: String) {
         q.ladderEpisodesDue(now, limit).executeAsList()
 
     // ------------------------------------------------------------------
+    // subtitle_quality
+    // ------------------------------------------------------------------
+
+    fun getSubtitleQuality(episodeId: Long): Subtitle_quality? =
+        q.selectSubtitleQuality(episodeId).executeAsOneOrNull()
+
+    fun subtitleQualityForSeries(seriesId: Long): List<Subtitle_quality> =
+        q.selectSubtitleQualityForSeries(seriesId).executeAsList()
+
+    fun subtitleQualityByStatus(status: String): List<Subtitle_quality> =
+        q.selectSubtitleQualityByStatus(status).executeAsList()
+
+    fun subtitleQualityInTiers(tiers: Collection<String>): List<Subtitle_quality> =
+        if (tiers.isEmpty()) emptyList() else q.selectSubtitleQualityBelow(tiers).executeAsList()
+
+    fun subtitleQualityCounts(): List<org.yoshiz.app.prioritarr.backend.database.CountSubtitleQualityByTier> =
+        q.countSubtitleQualityByTier().executeAsList()
+
+    fun upsertSubtitleQuality(r: Subtitle_quality) {
+        q.upsertSubtitleQuality(
+            episode_id = r.episode_id, series_id = r.series_id, episode_file_id = r.episode_file_id,
+            tier = r.tier, checked_at = r.checked_at, status = r.status, search_attempts = r.search_attempts,
+            next_search_at = r.next_search_at, pending_title = r.pending_title,
+            pending_download_id = r.pending_download_id, pending_since = r.pending_since,
+            pending_from_tier = r.pending_from_tier, pending_from_file_id = r.pending_from_file_id,
+            tried_titles = r.tried_titles, last_detail = r.last_detail, priority = r.priority,
+            updated_at = nowIsoOffset(),
+        )
+    }
+
+    // ------------------------------------------------------------------
     // managed_downloads
     // ------------------------------------------------------------------
 
