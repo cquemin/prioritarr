@@ -14,7 +14,8 @@ Sonarr downloads *everything*. Prioritarr asks the question Sonarr doesn't — *
 - **Detects stale / failed downloads and cleans them up**, re-queuing a fresh search in priority order.
 - **Mirrors watch state between Plex and Trakt** so both sides always agree.
 - **Reaps orphan files in the download folder** — deletes safe ones (already hardlinked into the library), triggers Sonarr to import the ones that were missed, surfaces the rest for manual review with rename / re-probe / delete / import buttons.
-- **Guarantees a plain English `.srt` for every anime episode** so Plex soft-serves subtitles instead of burning them into a transcode — the release's own English track first, then Bazarr, then Whisper.
+- **Guarantees a plain English `.srt` for every anime episode** so Plex soft-serves subtitles instead of burning them into a transcode — the release's own English track first, then Bazarr, then a DeepL translation of the release's Japanese text track (timings kept), then Whisper.
+- **Treats subtitles as part of an episode's quality** for Japanese-language series: an episode whose best English subtitle is only a Whisper transcript, a signs-only track or a translation is searched again until a release with real English subs replaces it.
 - **Self-heals the stack** — watchdogs restart a wedged Sonarr, recover Plex's scanner when new items land with zero streams, and bring qBittorrent back after its VPN restarts; a resolver breaks Sonarr re-grab loops and rejects fake `.exe` releases.
 - **Tdarr coordination** — pauses Tdarr's CPU transcoding while Plex is streaming (for no-GPU hosts) and resumes automatically when idle.
 - **Exposes a live UI** at `/prioritarr` with series list, priority detail drawer, Settings with a what-if preview for threshold tweaks, and the orphan-review table.
@@ -134,7 +135,8 @@ Cadences in the table are the code defaults.
 | **qBittorrent watchdog** | 2 min | Pings qBittorrent; after two failed probes starts (exited) or restarts (running, dead VPN namespace) its container via the docker-socket-proxy → cooldown. Re-syncs qBittorrent's listen port to gluetun's forwarded port, and pauses backfill / P1-fast / cutoff searches while qBittorrent is down. A login failure never triggers a restart (credentials can't be fixed that way), and automatic logins stop after 3 rejections so qBittorrent's 5-strike IP ban is never hit. Off by default. |
 | **Import-blocked resolver** | 30 min | Imports Sonarr queue items blocked with "release was matched to series by ID" (grab history already names the episodes) after a rejection-free downloadId probe, then removes the leftover copies without blocklisting. Breaks the re-grab loop an unparseable release title causes. Items Sonarr flags "Found executable file" (fake `.mkv.exe` releases) are removed, blocklisted and re-searched instead, so a fake never sits in the queue blocking the real episode. Off by default. |
 | **Sub-extract** | 30 min | Turns embedded ASS/SSA tracks into external `.srt` sidecars so Plex soft-serves anime instead of burning subs into a transcode. Walks P1-first, skips files that already have a sidecar. Also fires per-file on Sonarr import. Off by default. |
-| **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → Whisper JP→EN, and replaces a downloaded or Whisper sidecar with the release's own English track when it has one (see [English subtitle coverage](#english-subtitle-coverage)). Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
+| **Sub-upgrade** | 60 min | Rates each episode of a Japanese-language series by its English subtitle tier and, below the target tier, searches Sonarr for a release whose title promises English subs (Erai-raws, SubsPlease, *Multi-Subs*, Crunchyroll…), grabs it and imports it over the existing file. At most 3 searches a sweep, back-off 2 h → 28 d per episode, never the same release twice. Off by default (see [Subtitles as quality](#subtitles-as-quality)). |
+| **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → DeepL translation of the Japanese text track → Whisper JP→EN, and replaces a downloaded or Whisper sidecar with the release's own English track when it has one (see [English subtitle coverage](#english-subtitle-coverage)). Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
 
 Every job is wrapped in a supervisor coroutine — a crash in one doesn't kill the others — and is a **singleton**: the scheduler never starts a second run of a job while the first is still in flight, and a job's cadence is measured from when it *finishes*. Long jobs therefore stretch their own interval instead of piling up.
 
@@ -176,7 +178,18 @@ episode:
    track and a full dialogue track, the full track wins even if *Forced*
    is the default.
 2. **No usable embedded track** → ask Bazarr's providers.
-3. **Still nothing** → Whisper the Japanese audio straight to English
+3. **Still nothing, and the release has a Japanese text track** (full
+   dialogue, not forced/signs, or a `.ja.srt` sidecar) → send only the
+   cue texts to DeepL and write `.en.srt` with every timing line copied
+   byte-for-byte. The Japanese track is already timed to the video, so
+   the translation is too, which Whisper can't promise. Needs
+   `PRIORITARR_DEEPL_API_KEY`. A Japanese dialogue track runs about
+   2,500–5,000 characters, so the free plan's 500,000 a month covers
+   roughly 100–200 episodes; prioritarr checks the remaining allowance
+   before each file and never starts one it can't finish.
+   A DeepL outage or exhausted quota is retried; after 5 in a row the
+   episode falls through to Whisper.
+4. **Still nothing** → Whisper the Japanese audio straight to English
    (`task=translate`, one pass). Whisper is CPU-bound and therefore
    priority-gated (`SUB_LADDER_WHISPER_MAX_PRIORITY`), globally
    serialised, and paused while anything is streaming.
@@ -194,6 +207,36 @@ use **audio as reference** with **the original language** (`force_audio`
 + `use_original_language`). Otherwise ffsubsync aligns a download to the
 first embedded track, often an 8-line *Forced* signs track, and shifts it
 10–60 s.
+
+### Subtitles as quality
+
+Sonarr only knows resolution and source, so a 1080p raw with no English
+subtitle is as "good" as a 1080p Crunchyroll release. For series whose
+original language is Japanese (whatever their Sonarr series type), the
+**sub-upgrade** job adds the English subtitle to the quality, worst to
+best:
+
+| Tier | Meaning |
+|---|---|
+| `NONE` | No English subtitle at all |
+| `GENERATED` | Only a Whisper transcript of the audio |
+| `FORCED` | Only a forced / signs & songs English track |
+| `TRANSLATED` | DeepL translation of the release's Japanese text track |
+| `EMBEDDED_ASS` | A full embedded English ASS track |
+| `SRT` | A full embedded English SRT track, or a provider `.srt` from Bazarr |
+
+An episode below the target tier (`SUB_UPGRADE_TARGET_TIER`, default
+`EMBEDDED_ASS`) is searched in Sonarr. A candidate release must be at
+least the current resolution, rejected by Sonarr only for quality
+reasons ("cutoff met", "not an upgrade"), seeded, and named like a
+subtitled release; dubs, French/Portuguese subs, hardsubs and raws are
+excluded. Sonarr refuses to import a release of the same quality, so
+once it downloads prioritarr imports it over the existing file itself.
+The old file is only replaced once the new one is on disk. The episode
+is then re-rated; if it didn't improve, its next search backs off
+(2 h, 6 h, 1 d, 3 d, 7 d, then every 28 d). Each episode's tier shows on
+the series page; `GET /api/v2/subtitles/quality` returns the library
+counts per tier.
 
 **One-off repair of an existing library.** The image ships a CLI that
 applies rule 1 to every video that already has an `.en.srt`:
@@ -363,6 +406,8 @@ Optional: `API_KEY` (locks `/api/v2/*`), `CONFIG_PATH` (YAML seed), `PLEX_URL` +
 - **Corrupt video replacement** — `SUB_EXTRACT_REPLACE_CORRUPT` (sub-extract always skips unreadable containers; this also deletes them via Sonarr and re-searches).
 - **qBittorrent watchdog** — `QBIT_WATCHDOG_ENABLED`, `QBIT_WATCHDOG_PAUSE_SEARCHES` (default true), `QBIT_CONTAINER_NAME` (default `qbittorrent`), `VPN_CONTAINER_NAME` (default `vpn`), `GLUETUN_CONTROL_URL` (e.g. `http://vpn:8000`; gluetun must allow `GET /v1/portforward`); shares `DOCKER_PROXY_URL`.
 - **Sub-extract** — `SUB_EXTRACT_ENABLED`, `SUB_EXTRACT_PATHS`, `SUB_EXTRACT_LANGS`, `SUB_EXTRACT_MAX_PER_RUN`.
+- **Sub-upgrade** — `SUB_UPGRADE_ENABLED` (default off), `SUB_UPGRADE_TARGET_TIER` (default `EMBEDDED_ASS`; `SRT` keeps searching until a text track is found).
+- **DeepL translation rung** — `DEEPL_API_KEY` (blank = rung skipped; free keys end in `:fx`).
 - **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2), `BAZARR_URL` (default `http://bazarr:6767/bazarr`), `BAZARR_API_KEY` (required for the ladder), `WHISPER_URL` (default `http://whisper:9000`).
 - **Search control** — `CANCEL_BACKFILL_FOR_PRIORITY` (default true).
 - **New-arrival boost** — `NEW_ARRIVAL_BOOST_ENABLED` (default false). The rest of its knobs are YAML/UI-only — see [New-arrival boost](#new-arrival-boost).
@@ -441,6 +486,10 @@ intervals:
   sub_ladder_interval_minutes: 30           # sub-ladder cadence
   sub_ladder_max_per_sweep: 5               # episode budget per ladder sweep
   sub_ladder_max_series_per_sweep: 10       # series scanned per ladder sweep
+  sub_upgrade_interval_minutes: 60          # sub-upgrade cadence
+  sub_upgrade_max_searches_per_sweep: 3     # Sonarr interactive searches per sweep (~45 s each)
+  sub_upgrade_max_series_per_sweep: 10      # Japanese series rated per sweep
+  sub_upgrade_max_probes_per_sweep: 200     # ffprobe calls per sweep
 ```
 
 ### Other YAML sections
