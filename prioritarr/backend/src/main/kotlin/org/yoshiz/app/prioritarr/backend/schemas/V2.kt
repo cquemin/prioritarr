@@ -183,6 +183,15 @@ data class SettingsRedacted(
     val orphanReaperDedupeCopies: Boolean = false,
     val subExtractReplaceCorrupt: Boolean = false,
     val archiveIntervalHours: Int = 168,
+    val subExtractEnabled: Boolean = false,
+    val subExtractMaxPerRun: Int = 0,
+    val subLadderMaxPerSweep: Int = 5,
+    val subLadderMaxSeriesPerSweep: Int = 10,
+    val subUpgradeEnabled: Boolean = false,
+    val subUpgradeTargetTier: String = "EMBEDDED_ASS",
+    val subUpgradeMaxSearchesPerSweep: Int = 3,
+    val subUpgradeMaxSeriesPerSweep: Int = 10,
+    val subUpgradeMaxProbesPerSweep: Int = 200,
 )
 
 /**
@@ -226,6 +235,9 @@ data class IntervalsWire(
     val qbitWatchdogGraceMinutes: Int = 3,
     val qbitWatchdogCooldownMinutes: Int = 60,
     val importBlockedResolverMinutes: Int = 30,
+    val subExtractIntervalMinutes: Int = 30,
+    val subLadderIntervalMinutes: Int = 30,
+    val subUpgradeIntervalMinutes: Int = 60,
 )
 
 /**

@@ -144,78 +144,22 @@ private fun parseSyncDirection(raw: String?): SyncDirection = when (raw?.lowerca
  * may itself be null) is kept. This is what lets the UI send only the
  * fields the user actually edited without nuking the rest.
  */
-private fun mergeEditable(
+internal fun mergeEditable(
     existing: org.yoshiz.app.prioritarr.backend.config.EditableSettings,
     patch: org.yoshiz.app.prioritarr.backend.config.EditableSettings,
-): org.yoshiz.app.prioritarr.backend.config.EditableSettings = existing.copy(
-    sonarrUrl = patch.sonarrUrl ?: existing.sonarrUrl,
-    sonarrApiKey = patch.sonarrApiKey ?: existing.sonarrApiKey,
-    tautulliUrl = patch.tautulliUrl ?: existing.tautulliUrl,
-    tautulliApiKey = patch.tautulliApiKey ?: existing.tautulliApiKey,
-    qbitUrl = patch.qbitUrl ?: existing.qbitUrl,
-    qbitUsername = patch.qbitUsername ?: existing.qbitUsername,
-    qbitPassword = patch.qbitPassword ?: existing.qbitPassword,
-    sabUrl = patch.sabUrl ?: existing.sabUrl,
-    sabApiKey = patch.sabApiKey ?: existing.sabApiKey,
-    plexUrl = patch.plexUrl ?: existing.plexUrl,
-    plexToken = patch.plexToken ?: existing.plexToken,
-    tdarrUrl = patch.tdarrUrl ?: existing.tdarrUrl,
-    tdarrApiKey = patch.tdarrApiKey ?: existing.tdarrApiKey,
-    tdarrPauseEnabled = patch.tdarrPauseEnabled ?: existing.tdarrPauseEnabled,
-    tdarrPauseMinutes = patch.tdarrPauseMinutes ?: existing.tdarrPauseMinutes,
-    sonarrWatchdogEnabled = patch.sonarrWatchdogEnabled ?: existing.sonarrWatchdogEnabled,
-    sonarrWatchdogIntervalMinutes = patch.sonarrWatchdogIntervalMinutes ?: existing.sonarrWatchdogIntervalMinutes,
-    sonarrWatchdogStallMinutes = patch.sonarrWatchdogStallMinutes ?: existing.sonarrWatchdogStallMinutes,
-    sonarrWatchdogRestartGraceMinutes = patch.sonarrWatchdogRestartGraceMinutes ?: existing.sonarrWatchdogRestartGraceMinutes,
-    sonarrWatchdogCooldownMinutes = patch.sonarrWatchdogCooldownMinutes ?: existing.sonarrWatchdogCooldownMinutes,
-    plexWatchdogEnabled = patch.plexWatchdogEnabled ?: existing.plexWatchdogEnabled,
-    plexWatchdogIntervalMinutes = patch.plexWatchdogIntervalMinutes ?: existing.plexWatchdogIntervalMinutes,
-    plexWatchdogGraceMinutes = patch.plexWatchdogGraceMinutes ?: existing.plexWatchdogGraceMinutes,
-    plexWatchdogAnalyzeWaitMinutes = patch.plexWatchdogAnalyzeWaitMinutes ?: existing.plexWatchdogAnalyzeWaitMinutes,
-    plexWatchdogCooldownMinutes = patch.plexWatchdogCooldownMinutes ?: existing.plexWatchdogCooldownMinutes,
-    plexWatchdogRecentItems = patch.plexWatchdogRecentItems ?: existing.plexWatchdogRecentItems,
-    qbitWatchdogEnabled = patch.qbitWatchdogEnabled ?: existing.qbitWatchdogEnabled,
-    qbitWatchdogPauseSearches = patch.qbitWatchdogPauseSearches ?: existing.qbitWatchdogPauseSearches,
-    qbitWatchdogIntervalMinutes = patch.qbitWatchdogIntervalMinutes ?: existing.qbitWatchdogIntervalMinutes,
-    qbitWatchdogGraceMinutes = patch.qbitWatchdogGraceMinutes ?: existing.qbitWatchdogGraceMinutes,
-    qbitWatchdogCooldownMinutes = patch.qbitWatchdogCooldownMinutes ?: existing.qbitWatchdogCooldownMinutes,
-    importBlockedResolverEnabled = patch.importBlockedResolverEnabled ?: existing.importBlockedResolverEnabled,
-    importBlockedResolverMinutes = patch.importBlockedResolverMinutes ?: existing.importBlockedResolverMinutes,
-    traktClientId = patch.traktClientId ?: existing.traktClientId,
-    traktClientSecret = patch.traktClientSecret ?: existing.traktClientSecret,
-    traktAccessToken = patch.traktAccessToken ?: existing.traktAccessToken,
-    traktRefreshToken = patch.traktRefreshToken ?: existing.traktRefreshToken,
-    traktTokenExpiresAt = patch.traktTokenExpiresAt ?: existing.traktTokenExpiresAt,
-    traktTokenIssuedAt = patch.traktTokenIssuedAt ?: existing.traktTokenIssuedAt,
-    dryRun = patch.dryRun ?: existing.dryRun,
-    logLevel = patch.logLevel ?: existing.logLevel,
-    uiOrigin = patch.uiOrigin ?: existing.uiOrigin,
-    traktUnmonitorEnabled = patch.traktUnmonitorEnabled ?: existing.traktUnmonitorEnabled,
-    traktUnmonitorIntervalHours = patch.traktUnmonitorIntervalHours ?: existing.traktUnmonitorIntervalHours,
-    traktUnmonitorSkipSpecials = patch.traktUnmonitorSkipSpecials ?: existing.traktUnmonitorSkipSpecials,
-    traktUnmonitorProtectTag = patch.traktUnmonitorProtectTag ?: existing.traktUnmonitorProtectTag,
-    reconcileMinutes = patch.reconcileMinutes ?: existing.reconcileMinutes,
-    backfillSweepHours = patch.backfillSweepHours ?: existing.backfillSweepHours,
-    cutoffSweepHours = patch.cutoffSweepHours ?: existing.cutoffSweepHours,
-    backfillMaxSearchesPerSweep = patch.backfillMaxSearchesPerSweep ?: existing.backfillMaxSearchesPerSweep,
-    backfillDelayBetweenSearchesSeconds = patch.backfillDelayBetweenSearchesSeconds ?: existing.backfillDelayBetweenSearchesSeconds,
-    cutoffMaxSearchesPerSweep = patch.cutoffMaxSearchesPerSweep ?: existing.cutoffMaxSearchesPerSweep,
-    backfillP1P2MaxPerSweep = patch.backfillP1P2MaxPerSweep ?: existing.backfillP1P2MaxPerSweep,
-    backfillP1P2CooldownMinutes = patch.backfillP1P2CooldownMinutes ?: existing.backfillP1P2CooldownMinutes,
-    backfillP1P2FollowupEpisodes = patch.backfillP1P2FollowupEpisodes ?: existing.backfillP1P2FollowupEpisodes,
-    refreshMappingsMinutes = patch.refreshMappingsMinutes ?: existing.refreshMappingsMinutes,
-    refreshSeriesCacheMinutes = patch.refreshSeriesCacheMinutes ?: existing.refreshSeriesCacheMinutes,
-    refreshEpisodeCacheMinutes = patch.refreshEpisodeCacheMinutes ?: existing.refreshEpisodeCacheMinutes,
-    refreshPrioritiesMinutes = patch.refreshPrioritiesMinutes ?: existing.refreshPrioritiesMinutes,
-    queueJanitorMinutes = patch.queueJanitorMinutes ?: existing.queueJanitorMinutes,
-    unmonitoredReaperMinutes = patch.unmonitoredReaperMinutes ?: existing.unmonitoredReaperMinutes,
-    traktTokenRefreshHours = patch.traktTokenRefreshHours ?: existing.traktTokenRefreshHours,
-    orphanReaperIntervalMinutes = patch.orphanReaperIntervalMinutes ?: existing.orphanReaperIntervalMinutes,
-    orphanReaperPaths = patch.orphanReaperPaths ?: existing.orphanReaperPaths,
-    orphanReaperDedupeCopies = patch.orphanReaperDedupeCopies ?: existing.orphanReaperDedupeCopies,
-    subExtractReplaceCorrupt = patch.subExtractReplaceCorrupt ?: existing.subExtractReplaceCorrupt,
-    archiveIntervalHours = patch.archiveIntervalHours ?: existing.archiveIntervalHours,
-)
+): org.yoshiz.app.prioritarr.backend.config.EditableSettings {
+    // A JSON overlay, not a hand-written field list: that list had fallen
+    // behind EditableSettings by 24 fields (every sub-extract, sub-ladder
+    // and P1-fast knob), so saving them from a job card returned 200 and
+    // silently changed nothing.
+    val ser = org.yoshiz.app.prioritarr.backend.config.EditableSettings.serializer()
+    val base = MERGE_JSON.encodeToJsonElement(ser, existing) as kotlinx.serialization.json.JsonObject
+    val over = (MERGE_JSON.encodeToJsonElement(ser, patch) as kotlinx.serialization.json.JsonObject)
+        .filterValues { it !is kotlinx.serialization.json.JsonNull }
+    return MERGE_JSON.decodeFromJsonElement(ser, kotlinx.serialization.json.JsonObject(base + over))
+}
+
+private val MERGE_JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
 fun Route.v2Routes(state: AppState) {
     // ---- SSE ----
@@ -900,12 +844,24 @@ fun Route.v2Routes(state: AppState) {
                 qbitWatchdogGraceMinutes = s.intervals.qbitWatchdogGraceMinutes,
                 qbitWatchdogCooldownMinutes = s.intervals.qbitWatchdogCooldownMinutes,
                 importBlockedResolverMinutes = s.intervals.importBlockedResolverMinutes,
+                subExtractIntervalMinutes = s.intervals.subExtractIntervalMinutes,
+                subLadderIntervalMinutes = s.intervals.subLadderIntervalMinutes,
+                subUpgradeIntervalMinutes = s.intervals.subUpgradeIntervalMinutes,
             ),
             orphanReaperIntervalMinutes = s.orphanReaperIntervalMinutes,
             orphanReaperPaths = s.orphanReaperPaths,
             orphanReaperDedupeCopies = s.orphanReaperDedupeCopies,
             subExtractReplaceCorrupt = s.subExtractReplaceCorrupt,
             archiveIntervalHours = s.archive.intervalHours,
+            subExtractEnabled = s.subExtractEnabled,
+            subExtractMaxPerRun = s.subExtractMaxPerRun,
+            subLadderMaxPerSweep = s.intervals.subLadderMaxPerSweep,
+            subLadderMaxSeriesPerSweep = s.intervals.subLadderMaxSeriesPerSweep,
+            subUpgradeEnabled = s.subUpgradeEnabled,
+            subUpgradeTargetTier = s.subUpgradeTargetTier,
+            subUpgradeMaxSearchesPerSweep = s.intervals.subUpgradeMaxSearchesPerSweep,
+            subUpgradeMaxSeriesPerSweep = s.intervals.subUpgradeMaxSeriesPerSweep,
+            subUpgradeMaxProbesPerSweep = s.intervals.subUpgradeMaxProbesPerSweep,
         ))
     }
 
@@ -1020,12 +976,24 @@ fun Route.v2Routes(state: AppState) {
                 qbitWatchdogGraceMinutes = s.intervals.qbitWatchdogGraceMinutes,
                 qbitWatchdogCooldownMinutes = s.intervals.qbitWatchdogCooldownMinutes,
                 importBlockedResolverMinutes = s.intervals.importBlockedResolverMinutes,
+                subExtractIntervalMinutes = s.intervals.subExtractIntervalMinutes,
+                subLadderIntervalMinutes = s.intervals.subLadderIntervalMinutes,
+                subUpgradeIntervalMinutes = s.intervals.subUpgradeIntervalMinutes,
             ),
             orphanReaperIntervalMinutes = s.orphanReaperIntervalMinutes,
             orphanReaperPaths = s.orphanReaperPaths,
             orphanReaperDedupeCopies = s.orphanReaperDedupeCopies,
             subExtractReplaceCorrupt = s.subExtractReplaceCorrupt,
             archiveIntervalHours = s.archive.intervalHours,
+            subExtractEnabled = s.subExtractEnabled,
+            subExtractMaxPerRun = s.subExtractMaxPerRun,
+            subLadderMaxPerSweep = s.intervals.subLadderMaxPerSweep,
+            subLadderMaxSeriesPerSweep = s.intervals.subLadderMaxSeriesPerSweep,
+            subUpgradeEnabled = s.subUpgradeEnabled,
+            subUpgradeTargetTier = s.subUpgradeTargetTier,
+            subUpgradeMaxSearchesPerSweep = s.intervals.subUpgradeMaxSearchesPerSweep,
+            subUpgradeMaxSeriesPerSweep = s.intervals.subUpgradeMaxSeriesPerSweep,
+            subUpgradeMaxProbesPerSweep = s.intervals.subUpgradeMaxProbesPerSweep,
         ))
     }
 
