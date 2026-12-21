@@ -118,7 +118,7 @@ Cadences in the table are the code defaults.
 | **Backfill sweep** | 2 h | Queries Sonarr for missing episodes, triggers up to N searches in P1-first order. Before each search it checks that backfill holds fewer than 2 of Sonarr's 3 command slots, so P1 searches and RSS sync always have one; queued backfill is cancelled when a priority search needs room. |
 | **P1 fast sweep** | 20 min | Aggressively chases freshly-aired P1 (live-following) episodes from 1 h to 48 h after air, and runs a P1-only fast stall pass. Off when `p1_fast_enabled: false`. |
 | **Cutoff sweep** | 24 h | Same but for cutoff-unmet episodes (upgrade candidates). |
-| **Queue janitor** | 30 min | Detects stalled/failed downloads, removes + blocklists, re-queues search. P1 downloads use a tighter 30-min stuck threshold (vs 48 h) and trip on Sonarr warning/error status. |
+| **Queue janitor** | 30 min | Detects stalled/failed downloads, removes + blocklists, re-queues search. P1 downloads use a tighter 30-min stuck threshold (vs 48 h) and trip on Sonarr warning/error status. Also deletes, with their files, qBit torrents and SAB jobs that neither Sonarr nor prioritarr track ("ghosts"), except torrents you added by hand (see [Manual downloads](#manual-downloads)). |
 | **Orphan reaper** | 60 min | Sweeps download folders, classifies orphans as delete/import/keep. A kept file is re-logged only when new, when its reason changes, or once a day. |
 | **Audit prune** | 24 h | Deletes audit-log rows older than `audit.retention_days` (90) and webhook-dedupe keys older than `audit.webhook_dedupe_hours` (24). |
 | **Mapping refresh** | 60 min | Refreshes Sonarr ↔ Plex series mapping (TVDB id / folder path / title fallback). |
@@ -253,6 +253,24 @@ reports which files would be replaced.
 
 ---
 
+## Manual downloads
+
+Sonarr only knows the episodes its metadata source (TheTVDB) lists. When a
+new season is out but TheTVDB hasn't added it yet, Sonarr can't search for
+it, so the episodes have to be grabbed by hand. The queue janitor's ghost
+sweep deletes any qBit torrent that isn't in Sonarr's queue or prioritarr's
+`managed_downloads` and whose file has no hardlink in the library, files
+included, so a hand-added torrent would be wiped within 30 minutes.
+
+To keep one, add it in qBittorrent with **category `manual`** or the
+**tag `prioritarr:keep`** (case-insensitive; other tags may sit alongside).
+The janitor skips those torrents entirely.
+
+Save the files straight into the series folder (e.g.
+`/storage/media/video/anime/<Series>/Season 05`) with `SxxEyy` in the name:
+Plex picks them up on its next scan, and once TheTVDB lists the season,
+Sonarr matches the existing files on its next refresh and prioritarr starts
+ranking the series from your watch history as usual.
 ## Orphan reaper
 
 Classifies every file in the download folders (configurable paths for qBit and SAB) against tracked torrents/jobs + Sonarr's view:
