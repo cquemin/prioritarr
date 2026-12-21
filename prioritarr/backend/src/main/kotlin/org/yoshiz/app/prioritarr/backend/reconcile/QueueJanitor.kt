@@ -189,6 +189,10 @@ class QueueJanitor(
                 val obj = t.jsonObject
                 val hash = obj["hash"]?.jsonPrimitive?.contentOrNull?.lowercase() ?: continue
                 if (hash in sonarrDownloadIds || hash in managedQbit) continue
+                // Torrents the user added by hand (category "manual" or
+                // tag "prioritarr:keep") are never ghosts: Sonarr can't
+                // know them, e.g. a season TheTVDB hasn't listed yet.
+                if (isUserManagedTorrent(obj)) continue
                 val contentPath = obj["content_path"]?.jsonPrimitive?.contentOrNull ?: continue
                 if (hasHardlinkTwinOutsideDownloads(contentPath)) continue
                 ghosts += Ghost(client = "qbit", clientId = hash)
@@ -523,3 +527,22 @@ data class JanitorReport(
     val cleaned: Int,
     val researched: Int,
 )
+
+/** qBit category that marks a torrent the user added by hand. */
+const val MANUAL_QBIT_CATEGORY = "manual"
+
+/** qBit tag that marks a torrent prioritarr must never reap. */
+const val KEEP_QBIT_TAG = "prioritarr:keep"
+
+/**
+ * True for a torrent the user added by hand: category [MANUAL_QBIT_CATEGORY]
+ * or tag [KEEP_QBIT_TAG]. The ghost sweep skips these, since Sonarr can't
+ * track them (for instance a season its metadata source doesn't list yet)
+ * and reaping one deletes the files the user just downloaded.
+ */
+internal fun isUserManagedTorrent(torrent: JsonObject): Boolean {
+    val category = torrent["category"]?.jsonPrimitive?.contentOrNull?.trim()
+    if (category.equals(MANUAL_QBIT_CATEGORY, ignoreCase = true)) return true
+    val tags = torrent["tags"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    return tags.split(',').any { it.trim().equals(KEEP_QBIT_TAG, ignoreCase = true) }
+}
