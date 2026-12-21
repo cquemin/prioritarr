@@ -450,6 +450,15 @@ fun Application.prioritarrModule(
                 call.respond(OkResponse())
             }
 
+            // Fill series_cache from Sonarr now. The scheduler's
+            // refresh-series-cache is a HEAVY job (one launch per tick,
+            // alphabetical), so a fresh container can wait many minutes
+            // for it; the UI end-to-end test needs the series at once.
+            post("/api/v1/_testing/refresh-series-cache") {
+                org.yoshiz.app.prioritarr.backend.series.refreshSeriesCache(state.sonarr, state.db)
+                call.respond(OkResponse())
+            }
+
             post("/api/v1/_testing/stale-heartbeat") {
                 val staleTs = OffsetDateTime.now().minusDays(365)
                     .format(org.yoshiz.app.prioritarr.backend.database.Database.ISO_OFFSET)
@@ -473,9 +482,14 @@ fun Application.prioritarrModule(
         get("/{path...}") {
             val raw = call.parameters.getAll("path")?.joinToString("/").orEmpty()
             val path = if (raw.isEmpty() || !raw.contains('.')) "static/index.html" else "static/$raw"
+            // A missing asset is a 404, never index.html: served as
+            // JavaScript, the HTML fallback blanks the page with
+            // "Unexpected token '<'" instead of failing visibly.
             val stream = javaClass.classLoader.getResourceAsStream(path)
-                ?: javaClass.classLoader.getResourceAsStream("static/index.html")
-                ?: return@get call.respondText("UI not bundled.", status = HttpStatusCode.NotFound)
+                ?: return@get call.respondText(
+                    if (path == "static/index.html") "UI not bundled." else "Not found.",
+                    status = HttpStatusCode.NotFound,
+                )
             val contentType = when (path.substringAfterLast('.').lowercase()) {
                 "html" -> ContentType.Text.Html
                 "js" -> ContentType.Text.JavaScript
