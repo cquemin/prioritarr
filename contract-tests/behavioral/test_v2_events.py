@@ -51,7 +51,12 @@ def test_recompute_fires_event(auth_client: httpx.Client, base_url: str, api_key
                     while "\n\n" in buffer:
                         block, buffer = buffer.split("\n\n", 1)
                         received.extend(_parse_sse_chunk(block + "\n\n"))
-                    if stop.is_set() or len(received) >= 2:
+                    # A connect without Last-Event-ID replays the whole
+                    # ring buffer (heartbeats, mapping-refreshed, ...), so
+                    # wait for the event under test, not any N events.
+                    if stop.is_set() or any(
+                        type_ == "priority-recomputed" for _id, type_, _data in received
+                    ):
                         return
 
     t = threading.Thread(target=listener, daemon=True)
