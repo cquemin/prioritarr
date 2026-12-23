@@ -124,7 +124,6 @@ jobs:
 
       - name: Run Playwright E2E (UI happy path)
         working-directory: prioritarr/frontend
-        continue-on-error: true
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:8000
           PLAYWRIGHT_API_KEY: ci-test-key
