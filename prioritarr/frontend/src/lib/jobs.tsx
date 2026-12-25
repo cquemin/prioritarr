@@ -389,6 +389,24 @@ export const JOBS: ReadonlyArray<JobMeta> = [
     ],
   },
   {
+    id: 'sub-heal',
+    name: 'Subtitle repair',
+    icon: <Captions size={18} />,
+    trigger: 'auto',
+    short: 'Find empty, blanked or scrambled .srt files and replace them.',
+    description:
+      'Reads every English and French .srt in the video folders and checks the content, not just the name. A damaged file is rebuilt from the video\u2019s own text track when it has one; otherwise it is set aside and Bazarr is asked for that language. A file with only a line or two is replaced only when the video carries a full track. Originals are renamed to .broken, never deleted. Files with no video beside them, unreadable videos and ASS scripts named .srt are only reported. The full list is written to sub-heal-report.json in the config folder.',
+    why:
+      'A damaged subtitle blocks its own replacement: the extractor and Bazarr both see a file and move on. In December 2026 about 80 files were damaged, some since 2021.',
+    cadence: { key: 'intervals.subHealIntervalMinutes', unit: 'minutes', min: 60 },
+    settings: [
+      { key: 'subHealEnabled', label: 'Enabled', type: 'boolean', hint: 'Off by default.' },
+      { key: 'subHealReportOnly', label: 'Report only', type: 'boolean', hint: 'On by default: lists what it would do and changes nothing. The global dry run implies it.' },
+      { key: 'subHealMaxRepairsPerRun', label: 'Max rebuilds per run', type: 'number', min: 1, step: 1, hint: 'One ffmpeg pass over the video each.' },
+      { key: 'subHealMaxSearchesPerRun', label: 'Max Bazarr searches per run', type: 'number', min: 1, step: 1, hint: 'Providers have daily download quotas.' },
+    ],
+  },
+  {
     id: 'backfill-sweep',
     name: 'Backfill sweep',
     icon: <FileSearch size={18} />,

@@ -684,6 +684,30 @@ fun main() {
         apiKey = settings.bazarrApiKey ?: "",
         http = healthHttp,
     )
+    val subtitleHealer = org.yoshiz.app.prioritarr.backend.reconcile.SubtitleHealer(
+        paths = { liveSettings(db, settings).subHealPaths },
+        langs = { liveSettings(db, settings).subExtractLangs },
+        maxRepairs = { liveSettings(db, settings).subHealMaxRepairsPerRun },
+        maxSearches = { liveSettings(db, settings).subHealMaxSearchesPerRun },
+        reportOnly = { liveSettings(db, settings).let { it.subHealReportOnly || it.dryRun } },
+        probe = org.yoshiz.app.prioritarr.backend.reconcile.FfmpegSubtitleIo::probe,
+        rebuild = { video, lang ->
+            subtitleExtractor.replaceWithEmbedded(video, lang, backupSuffix = ".broken", moveHiAside = false)
+        },
+        resolveEpisode = { video ->
+            org.yoshiz.app.prioritarr.backend.reconcile.resolveSonarrEpisode(sonarr, video)
+        },
+        searchBazarr = bazarrClient::triggerEpisodeSearch,
+        onChange = { f ->
+            db.appendAudit(
+                action = "sub_heal_${f.action.name.lowercase()}",
+                details = kotlinx.serialization.json.buildJsonObject {
+                    put("path", kotlinx.serialization.json.JsonPrimitive(f.path))
+                    put("detail", kotlinx.serialization.json.JsonPrimitive("${f.lang} subtitle was ${f.health.name}"))
+                },
+            )
+        },
+    )
     // whisperHttp (long timeout — see its declaration above) was built
     // earlier alongside healthHttp so it's available to AppState.httpClients.
     val whisperClient = org.yoshiz.app.prioritarr.backend.clients.WhisperClient(
@@ -1132,6 +1156,31 @@ fun main() {
                         summary = r.summary(),
                         noop = r.probed == 0 && r.searched == 0 && r.forcedImports == 0 &&
                             r.improved == 0 && r.notImproved == 0,
+                    )
+                },
+            ))
+            add(org.yoshiz.app.prioritarr.backend.scheduler.JobDefinition(
+                id = JobId.SUB_HEAL,
+                cadenceMinutes = { liveSettings(db, settings).intervals.subHealIntervalMinutes.toLong() },
+                prerequisites = {
+                    val s = liveSettings(db, settings)
+                    // Without Bazarr every search would fail; report-only needs nothing.
+                    s.subHealEnabled && (s.subHealReportOnly || !s.bazarrApiKey.isNullOrBlank())
+                },
+                weight = org.yoshiz.app.prioritarr.backend.scheduler.JobWeight.LIGHT,
+                firstRunDelayMinutes = 8,
+                run = {
+                    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        subtitleHealer.sweep().also {
+                            java.nio.file.Files.writeString(
+                                java.nio.file.Paths.get("/config/sub-heal-report.json"),
+                                kotlinx.serialization.json.Json { prettyPrint = true; encodeDefaults = true }
+                                    .encodeToString(org.yoshiz.app.prioritarr.backend.reconcile.HealReport.serializer(), it),
+                            )
+                        }
+                    }
+                    org.yoshiz.app.prioritarr.backend.scheduler.JobOutcome(
+                        summary = r.summary(), noop = r.findings.isEmpty(),
                     )
                 },
             ))

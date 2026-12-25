@@ -192,6 +192,10 @@ data class SettingsRedacted(
     val subUpgradeMaxSearchesPerSweep: Int = 3,
     val subUpgradeMaxSeriesPerSweep: Int = 10,
     val subUpgradeMaxProbesPerSweep: Int = 200,
+    val subHealEnabled: Boolean = false,
+    val subHealReportOnly: Boolean = true,
+    val subHealMaxRepairsPerRun: Int = 25,
+    val subHealMaxSearchesPerRun: Int = 10,
 )
 
 /**
@@ -238,6 +242,7 @@ data class IntervalsWire(
     val subExtractIntervalMinutes: Int = 30,
     val subLadderIntervalMinutes: Int = 30,
     val subUpgradeIntervalMinutes: Int = 60,
+    val subHealIntervalMinutes: Int = 1440,
 )
 
 /**

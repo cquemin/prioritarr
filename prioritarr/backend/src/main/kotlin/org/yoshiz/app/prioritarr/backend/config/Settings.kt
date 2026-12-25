@@ -141,6 +141,8 @@ data class Intervals(
     val subUpgradeMaxSeriesPerSweep: Int = 10,
     /** ffprobe calls per sweep, so a 1000-episode series cannot stall one sweep. */
     val subUpgradeMaxProbesPerSweep: Int = 200,
+    /** Cadence of the damaged-subtitle sweep; it reads every sidecar, so daily. */
+    val subHealIntervalMinutes: Int = 1440,
 )
 
 data class CacheConfig(val priorityTtlMinutes: Int = 60)
@@ -332,6 +334,22 @@ data class Settings(
      * of Japanese-language series below [subUpgradeTargetTier]. Off by default.
      */
     val subUpgradeEnabled: Boolean = false,
+    /** Damaged-subtitle repair job (see SubtitleHealer). Off by default. */
+    val subHealEnabled: Boolean = false,
+    /** List what sub-heal would do without touching a file. On until switched off. */
+    val subHealReportOnly: Boolean = true,
+    val subHealPaths: List<String> = listOf(
+        "/storage/media/video/anime",
+        "/storage/media/video/fitness",
+        "/movie_storage/media/video/series",
+        "/movie_storage/media/video/french_series",
+        "/movie_storage/media/video/movies",
+        "/movie_storage/media/video/french_movies",
+    ),
+    /** Sidecars rebuilt from their video per run (one ffmpeg pass each). */
+    val subHealMaxRepairsPerRun: Int = 25,
+    /** Bazarr searches per run; providers have daily download quotas. */
+    val subHealMaxSearchesPerRun: Int = 10,
     /**
      * DeepL API key for the ladder's translate rung (Japanese text track
      * -> English, timings kept). Blank = rung off. Free keys end in ":fx".
@@ -585,6 +603,13 @@ data class EditableSettings(
     val subUpgradeMaxSearchesPerSweep: Int? = null,
     val subUpgradeMaxSeriesPerSweep: Int? = null,
     val subUpgradeMaxProbesPerSweep: Int? = null,
+
+    // ---- Damaged-subtitle repair. Null = use baseline (env/YAML).
+    val subHealEnabled: Boolean? = null,
+    val subHealReportOnly: Boolean? = null,
+    val subHealIntervalMinutes: Int? = null,
+    val subHealMaxRepairsPerRun: Int? = null,
+    val subHealMaxSearchesPerRun: Int? = null,
 )
 
 /** Apply [override] on top of [base], returning a new [Settings]. */
@@ -671,8 +696,13 @@ fun applySettingsOverride(base: Settings, override: EditableSettings): Settings 
         subUpgradeMaxSearchesPerSweep = override.subUpgradeMaxSearchesPerSweep ?: base.intervals.subUpgradeMaxSearchesPerSweep,
         subUpgradeMaxSeriesPerSweep = override.subUpgradeMaxSeriesPerSweep ?: base.intervals.subUpgradeMaxSeriesPerSweep,
         subUpgradeMaxProbesPerSweep = override.subUpgradeMaxProbesPerSweep ?: base.intervals.subUpgradeMaxProbesPerSweep,
+        subHealIntervalMinutes = override.subHealIntervalMinutes ?: base.intervals.subHealIntervalMinutes,
     ),
     subUpgradeEnabled = override.subUpgradeEnabled ?: base.subUpgradeEnabled,
+    subHealEnabled = override.subHealEnabled ?: base.subHealEnabled,
+    subHealReportOnly = override.subHealReportOnly ?: base.subHealReportOnly,
+    subHealMaxRepairsPerRun = override.subHealMaxRepairsPerRun ?: base.subHealMaxRepairsPerRun,
+    subHealMaxSearchesPerRun = override.subHealMaxSearchesPerRun ?: base.subHealMaxSearchesPerRun,
     deeplApiKey = override.deeplApiKey ?: base.deeplApiKey,
     subUpgradeTargetTier = override.subUpgradeTargetTier ?: base.subUpgradeTargetTier,
     orphanReaperIntervalMinutes = override.orphanReaperIntervalMinutes ?: base.orphanReaperIntervalMinutes,
@@ -781,6 +811,7 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
                 subUpgradeMaxSearchesPerSweep = o.num("sub_upgrade_max_searches_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxSearchesPerSweep,
                 subUpgradeMaxSeriesPerSweep = o.num("sub_upgrade_max_series_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxSeriesPerSweep,
                 subUpgradeMaxProbesPerSweep = o.num("sub_upgrade_max_probes_per_sweep") { it.toInt() } ?: intervals.subUpgradeMaxProbesPerSweep,
+                subHealIntervalMinutes = o.num("sub_heal_interval_minutes") { it.toInt() } ?: intervals.subHealIntervalMinutes,
             )
         }
         (root["cache"] as? Map<*, *>)?.let { o ->
@@ -862,6 +893,8 @@ fun loadSettingsFrom(envMap: Map<String, String>): Settings {
         subLadderWhisperEnabled = (env("SUB_LADDER_WHISPER_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
         subLadderWhisperMaxPriority = env("SUB_LADDER_WHISPER_MAX_PRIORITY", "2")?.toIntOrNull() ?: 2,
         subUpgradeEnabled = (env("SUB_UPGRADE_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        subHealEnabled = (env("SUB_HEAL_ENABLED", "false") ?: "false").lowercase() in TRUTHY,
+        subHealReportOnly = (env("SUB_HEAL_REPORT_ONLY", "true") ?: "true").lowercase() in TRUTHY,
         deeplApiKey = env("DEEPL_API_KEY")?.takeIf { it.isNotBlank() },
         subUpgradeTargetTier = env("SUB_UPGRADE_TARGET_TIER", "EMBEDDED_ASS")?.trim()?.uppercase() ?: "EMBEDDED_ASS",
         bazarrUrl = env("BAZARR_URL", "http://bazarr:6767/bazarr") ?: "http://bazarr:6767/bazarr",

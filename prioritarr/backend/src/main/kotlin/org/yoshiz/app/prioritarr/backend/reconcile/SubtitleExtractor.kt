@@ -10,10 +10,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import kotlin.streams.toList
@@ -304,6 +306,17 @@ class SubtitleExtractor(
                 return
             }
             Files.writeString(tmp, cleaned)
+            // Reach the disk before the rename does. The rename alone made
+            // a crash leave a correctly named, correctly sized sidecar full
+            // of NULs, which then blocked its own re-extraction.
+            FileChannel.open(tmp, StandardOpenOption.WRITE).use { it.force(true) }
+            val written = inspectSubtitle(Files.readAllBytes(tmp))
+            if (written.damaged) {
+                logger.warn("sub-extract: discarding {}, it reads back as {}", target, written)
+                deleteQuiet(tmp)
+                report.errors++
+                return
+            }
             try {
                 Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-r--r--"))
             } catch (_: Exception) { /* non-POSIX FS (e.g. dev on Windows) — best-effort */ }
@@ -364,7 +377,13 @@ class SubtitleExtractor(
         }
     }
 
-    suspend fun replaceWithEmbedded(file: Path, lang2: String = "en"): EmbeddedReplace {
+    suspend fun replaceWithEmbedded(
+        file: Path,
+        lang2: String = "en",
+        /** Suffix the old sidecar is kept under. */
+        backupSuffix: String = ".bak",
+        moveHiAside: Boolean = true,
+    ): EmbeddedReplace {
         val dir = file.parent ?: return EmbeddedReplace.FAILED
         if (knownCorrupt(file)) return EmbeddedReplace.FAILED
         val streams = try {
@@ -373,14 +392,11 @@ class SubtitleExtractor(
             logger.warn("sub-extract: replace probe failed for {}: {}", file, e.message)
             return EmbeddedReplace.FAILED
         }
-        val full = streams.filter {
-            matchesLang(it, lang2) && it.codecName.lowercase() in TEXT_CODECS &&
-                !isSignsSongs(it.title) && !isForcedTrack(it)
-        }
+        val full = fullTextTracks(streams, lang2)
         if (full.isEmpty()) return EmbeddedReplace.NO_TRACK
 
         val target = sidecarTarget(file, lang2)
-        val backup = if (Files.exists(target)) freeBackupPath(target).also { atomicMove(target, it) } else null
+        val backup = if (Files.exists(target)) freeSibling(target, backupSuffix).also { atomicMove(target, it) } else null
         val report = SubExtractReport()
         extractOne(file, lang2, selectSubStream(full)!!, report)
 
@@ -396,21 +412,9 @@ class SubtitleExtractor(
             return EmbeddedReplace.UNCHANGED
         }
         val hi = dir.resolve("${baseName(file)}.$lang2.hi.srt")
-        if (Files.exists(hi)) runCatching { atomicMove(hi, freeBackupPath(hi)) }
+        if (moveHiAside && Files.exists(hi)) runCatching { atomicMove(hi, freeSibling(hi, backupSuffix)) }
         logger.info("sub-extract: replaced {} with the embedded {} track (old copy: {})", target, lang2, backup?.fileName)
         return EmbeddedReplace.REPLACED
-    }
-
-    /** `<p>.bak`, or `<p>.bak1`, `.bak2`… — never an existing file. */
-    private fun freeBackupPath(p: Path): Path {
-        val first = p.resolveSibling("${p.fileName}.bak")
-        if (!Files.exists(first)) return first
-        var n = 1
-        while (true) {
-            val c = p.resolveSibling("${p.fileName}.bak$n")
-            if (!Files.exists(c)) return c
-            n++
-        }
     }
 
     private fun walkVideos(root: Path): List<Path> =
@@ -616,6 +620,21 @@ internal fun selectSubStream(candidates: List<SubStream>): SubStream? {
 /** Forced = signs-only on-screen text, by disposition or by title. */
 internal fun isForcedTrack(s: SubStream): Boolean =
     s.forced || s.title?.lowercase()?.contains("forced") == true
+
+/** Full dialogue text tracks in [lang2]: not forced, not signs/songs. */
+internal fun fullTextTracks(streams: List<SubStream>, lang2: String): List<SubStream> = streams.filter {
+    streamMatchesLang(it, lang2) && it.codecName.lowercase() in SubtitleExtractor.TEXT_CODECS &&
+        !isSignsSongs(it.title) && !isForcedTrack(it)
+}
+
+/** `<p><suffix>`, or `<p><suffix>1`, `2`...: never an existing file. */
+internal fun freeSibling(p: Path, suffix: String): Path {
+    val first = p.resolveSibling("${p.fileName}$suffix")
+    if (!Files.exists(first)) return first
+    return generateSequence(1) { it + 1 }
+        .map { p.resolveSibling("${p.fileName}$suffix$it") }
+        .first { !Files.exists(it) }
+}
 
 /** Result of [SubtitleExtractor.replaceWithEmbedded]. */
 enum class EmbeddedReplace {

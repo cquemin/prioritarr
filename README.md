@@ -136,6 +136,7 @@ Cadences in the table are the code defaults.
 | **Import-blocked resolver** | 30 min | Imports Sonarr queue items blocked with "release was matched to series by ID" (grab history already names the episodes) after a rejection-free downloadId probe, then removes the leftover copies without blocklisting. Breaks the re-grab loop an unparseable release title causes. Items Sonarr flags "Found executable file" (fake `.mkv.exe` releases) are removed, blocklisted and re-searched instead, so a fake never sits in the queue blocking the real episode. Off by default. |
 | **Sub-extract** | 30 min | Turns embedded ASS/SSA tracks into external `.srt` sidecars so Plex soft-serves anime instead of burning subs into a transcode. Walks P1-first, skips files that already have a sidecar. Also fires per-file on Sonarr import. Off by default. |
 | **Sub-upgrade** | 60 min | Rates each episode of a Japanese-language series by its English subtitle tier and, below the target tier, searches Sonarr for a release whose title promises English subs (Erai-raws, SubsPlease, *Multi-Subs*, Crunchyroll…), grabs it and imports it over the existing file. At most 3 searches a sweep, back-off 2 h → 28 d per episode, never the same release twice. Off by default (see [Subtitles as quality](#subtitles-as-quality)). |
+| **Sub-heal** | daily | Reads every `.en.srt` / `.fr.srt` and replaces the damaged ones (empty, NUL-filled, scrambled): rebuilt from the video's own text track, or set aside and re-requested from Bazarr. Files under 20 cues are replaced only when the video has a full track. Originals become `.broken`; the full list goes to `/config/sub-heal-report.json`. Off by default, and report-only until told otherwise. |
 | **Sub-ladder** | 30 min | Guarantees every anime episode a plain `.en.srt`. Climbs: embedded extract → Bazarr provider search → DeepL translation of the Japanese text track → Whisper JP→EN, and replaces a downloaded or Whisper sidecar with the release's own English track when it has one (see [English subtitle coverage](#english-subtitle-coverage)). Priority-ordered; pauses while Plex is streaming or Sonarr's search queue is congested. Off by default; needs Bazarr, the sub-extract paths and a Plex connection — missing any of them shows as "prerequisites not met" on the card rather than a green no-op. |
 
 Every job is wrapped in a supervisor coroutine — a crash in one doesn't kill the others — and is a **singleton**: the scheduler never starts a second run of a job while the first is still in flight, and a job's cadence is measured from when it *finishes*. Long jobs therefore stretch their own interval instead of piling up.
@@ -425,6 +426,7 @@ Optional: `API_KEY` (locks `/api/v2/*`), `CONFIG_PATH` (YAML seed), `PLEX_URL` +
 - **qBittorrent watchdog** — `QBIT_WATCHDOG_ENABLED`, `QBIT_WATCHDOG_PAUSE_SEARCHES` (default true), `QBIT_CONTAINER_NAME` (default `qbittorrent`), `VPN_CONTAINER_NAME` (default `vpn`), `GLUETUN_CONTROL_URL` (e.g. `http://vpn:8000`; gluetun must allow `GET /v1/portforward`); shares `DOCKER_PROXY_URL`.
 - **Sub-extract** — `SUB_EXTRACT_ENABLED`, `SUB_EXTRACT_PATHS`, `SUB_EXTRACT_LANGS`, `SUB_EXTRACT_MAX_PER_RUN`.
 - **Sub-upgrade** — `SUB_UPGRADE_ENABLED` (default off), `SUB_UPGRADE_TARGET_TIER` (default `EMBEDDED_ASS`; `SRT` keeps searching until a text track is found).
+- **Sub-heal** — `SUB_HEAL_ENABLED` (default off), `SUB_HEAL_REPORT_ONLY` (default true). Languages follow `SUB_EXTRACT_LANGS`; needs `BAZARR_API_KEY` once report-only is off.
 - **DeepL translation rung** — `DEEPL_API_KEY` (blank = rung skipped; free keys end in `:fx`).
 - **Sub-ladder** — `SUB_LADDER_ENABLED`, `SUB_LADDER_WHISPER_ENABLED`, `SUB_LADDER_WHISPER_MAX_PRIORITY` (default 2 = P1/P2), `BAZARR_URL` (default `http://bazarr:6767/bazarr`), `BAZARR_API_KEY` (required for the ladder), `WHISPER_URL` (default `http://whisper:9000`).
 - **Search control** — `CANCEL_BACKFILL_FOR_PRIORITY` (default true).
@@ -508,6 +510,7 @@ intervals:
   sub_upgrade_max_searches_per_sweep: 3     # Sonarr interactive searches per sweep (~45 s each)
   sub_upgrade_max_series_per_sweep: 10      # Japanese series rated per sweep
   sub_upgrade_max_probes_per_sweep: 200     # ffprobe calls per sweep
+  sub_heal_interval_minutes: 1440           # sub-heal cadence
 ```
 
 ### Other YAML sections

@@ -847,6 +847,7 @@ fun Route.v2Routes(state: AppState) {
                 subExtractIntervalMinutes = s.intervals.subExtractIntervalMinutes,
                 subLadderIntervalMinutes = s.intervals.subLadderIntervalMinutes,
                 subUpgradeIntervalMinutes = s.intervals.subUpgradeIntervalMinutes,
+                subHealIntervalMinutes = s.intervals.subHealIntervalMinutes,
             ),
             orphanReaperIntervalMinutes = s.orphanReaperIntervalMinutes,
             orphanReaperPaths = s.orphanReaperPaths,
@@ -862,6 +863,10 @@ fun Route.v2Routes(state: AppState) {
             subUpgradeMaxSearchesPerSweep = s.intervals.subUpgradeMaxSearchesPerSweep,
             subUpgradeMaxSeriesPerSweep = s.intervals.subUpgradeMaxSeriesPerSweep,
             subUpgradeMaxProbesPerSweep = s.intervals.subUpgradeMaxProbesPerSweep,
+            subHealEnabled = s.subHealEnabled,
+            subHealReportOnly = s.subHealReportOnly,
+            subHealMaxRepairsPerRun = s.subHealMaxRepairsPerRun,
+            subHealMaxSearchesPerRun = s.subHealMaxSearchesPerRun,
         ))
     }
 
@@ -979,6 +984,7 @@ fun Route.v2Routes(state: AppState) {
                 subExtractIntervalMinutes = s.intervals.subExtractIntervalMinutes,
                 subLadderIntervalMinutes = s.intervals.subLadderIntervalMinutes,
                 subUpgradeIntervalMinutes = s.intervals.subUpgradeIntervalMinutes,
+                subHealIntervalMinutes = s.intervals.subHealIntervalMinutes,
             ),
             orphanReaperIntervalMinutes = s.orphanReaperIntervalMinutes,
             orphanReaperPaths = s.orphanReaperPaths,
@@ -994,6 +1000,10 @@ fun Route.v2Routes(state: AppState) {
             subUpgradeMaxSearchesPerSweep = s.intervals.subUpgradeMaxSearchesPerSweep,
             subUpgradeMaxSeriesPerSweep = s.intervals.subUpgradeMaxSeriesPerSweep,
             subUpgradeMaxProbesPerSweep = s.intervals.subUpgradeMaxProbesPerSweep,
+            subHealEnabled = s.subHealEnabled,
+            subHealReportOnly = s.subHealReportOnly,
+            subHealMaxRepairsPerRun = s.subHealMaxRepairsPerRun,
+            subHealMaxSearchesPerRun = s.subHealMaxSearchesPerRun,
         ))
     }
 

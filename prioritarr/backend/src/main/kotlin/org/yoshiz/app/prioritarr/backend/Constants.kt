@@ -53,6 +53,7 @@ object JobId {
     const val SUB_EXTRACT = "sub-extract"
     const val SUB_LADDER = "sub-ladder"
     const val SUB_UPGRADE = "sub-upgrade"
+    const val SUB_HEAL = "sub-heal"
     const val AUDIT_PRUNE = "audit-prune"
 }
 
